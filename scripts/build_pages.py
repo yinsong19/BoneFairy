@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from build import ROOT, build
 from download_model import SHA256 as MODEL_SHA
-from download_model import TARGET, digest, main as download_model
+from download_model import TARGET, URL as MODEL_MIRROR, digest, main as download_model
 
 ORT_VERSION = "1.23.2"
 ORT_SHA = "0b8707d7efab9a2bea63564d66cad79e897cfd0bd627e5ae000488ffc1c45c7d"
@@ -75,7 +75,14 @@ def stage(output, cache, model):
     for name in NOTICE_FILES:
         shutil.copyfile(cache / f"ORT-{name}", assets / f"ORT-{name}")
     shutil.copyfile(model, assets / "model.onnx")
-    shutil.copyfile(ROOT / "src" / "ocr" / "worker.js", assets / "worker.js")
+    model_config = {"mirror": MODEL_MIRROR, "bytes": model.stat().st_size, "sha256": MODEL_SHA}
+    worker = (ROOT / "src" / "ocr" / "worker.js").read_text(encoding="utf-8")
+    marker = "/* @pages-model */"
+    if worker.count(marker) != 1:
+        raise ValueError("Missing or duplicate worker model configuration marker")
+    (assets / "worker.js").write_text(
+        worker.replace(marker, f"const MODEL = {json.dumps(model_config)};"), encoding="utf-8"
+    )
     (assets / "characters.json").write_text(json.dumps(chars, ensure_ascii=False), encoding="utf-8")
     build(output / "index.html", browser_ocr=True)
     (output / ".nojekyll").touch()

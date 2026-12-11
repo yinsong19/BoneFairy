@@ -20,14 +20,14 @@ function createWindowCapture({ onEntry, onStatus }) {
     pending.timer = setTimeout(() => cancelWorker(Error(message)), delay);
   }
 
-  function onOcrProgress({ stage, loaded, total }) {
+  function onOcrProgress({ stage, loaded, total, source }) {
     if (stage === 'download') {
       armOcrTimeout(60000, '模型下载 60 秒未收到新数据，请检查网络后重新共享');
       const percent = Math.floor(loaded / total * 100);
       const mb = (size) => (size / 1048576).toFixed(1);
       onStatus({
         state: 'live',
-        message: `下载 OCR 模型 ${percent}%（${mb(loaded)} / ${mb(total)} MiB）`,
+        message: `${source === 'mirror' ? '魔搭' : 'GitHub Pages 备用源'} · 下载 OCR 模型 ${percent}%（${mb(loaded)} / ${mb(total)} MiB）`,
       });
     } else if (stage === 'initializing') {
       armOcrTimeout(120000, 'OCR 初始化超时，请关闭占用内存的标签页后重试');
@@ -41,7 +41,7 @@ function createWindowCapture({ onEntry, onStatus }) {
   function runBrowserOcr(lines) {
     if (!worker) {
       // Version the worker URL so a previous cached worker cannot hide progress.
-      worker = new Worker('./ocr-v1/worker.js?v=2');
+      worker = new Worker('./ocr-v1/worker.js?v=3');
       worker.onmessage = ({ data }) => {
         if (!pending) return;
         if (data.stage) {

@@ -53,10 +53,10 @@ python -m unittest discover -s tests
 
 ### 可选：网页内 OCR
 
-`python scripts/build.py --browser-ocr --output <目标目录>/index.html` 构建浏览器推理版。它需要 HTTPS（本机 localhost 可测试），以及同目录 `ocr-v1/` 下的 `src/ocr/worker.js`、ONNX Runtime Web 1.23.2 的 `ort.wasm.min.js`、`ort-wasm-simd-threaded.mjs`、`ort-wasm-simd-threaded.wasm`，已校验的 PP-OCRv6 权重 `model.onnx`，及从模型元数据 `character` 按换行拆分、在开头加入空串且末尾加空格的 JSON 字符数组 `characters.json`。WASM 需以 `application/wasm` 提供。首次共享需加载静态模型文件，并在浏览器 Worker 内处理任务行；该构建不使用 OCR HTTP API。网页与本机版的账本不同源，不会自动互相读取。
+安装 `requirements.txt` 后，运行 `python scripts/build_pages.py --output <新的目标目录>` 构建浏览器推理版。脚本会准备校验过的 PP-OCRv6 模型、字符表和 ONNX Runtime Web，并把固定版本的模型下载配置写入 Worker。静态站点需要 HTTPS（本机 localhost 可测试），WASM 需以 `application/wasm` 提供。浏览器版不使用 OCR HTTP API；不同源的网页不会互相读取账本。
 
 ### GitHub Pages 公开版
 
 本仓库通过 GitHub Actions 自动构建和发布。发布产物只有网页及经 SHA-256 校验的模型、字符表和 WASM，不包含私有截图、账本或部署备份。`main` 更新后自动部署；仓库管理员也可以手动运行 **Publish BoneFairy to GitHub Pages**。需要先在 **Settings → Pages → Source** 选择 **GitHub Actions**。
 
-使用桌面 Chrome 打开 Pages 地址，开始一轮后点「共享游戏窗口」。首次启用需下载约 84 MiB 静态资源；加载或识别失败时仍可手动记账。模型在浏览器 Worker 内执行，截图不会发送到服务器。账本仅保存在自己的浏览器中，不跨设备同步；可使用「导出记录」备份。公开站点不绑定原域名，也不使用腾讯云的 OCR 服务。
+使用桌面 Chrome 打开 Pages 地址，开始一轮后点「共享游戏窗口」。首次启用需加载约 84 MiB 静态资源。约 73 MiB 的模型优先从魔搭下载，下载失败、15 秒未收到数据或校验不通过时自动改用 GitHub Pages 上的同一文件；两处都核对同一个 SHA-256。其他运行文件仍从站点加载。模型在浏览器 Worker 内执行，截图不会发送到服务器；加载或识别失败时仍可手动记账。账本仅保存在自己的浏览器中，不跨设备同步；可使用「导出记录」备份。公开站点不绑定原域名，也不使用腾讯云的 OCR 服务。

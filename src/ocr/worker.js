@@ -2,42 +2,76 @@
 
 // This worker only downloads static model files. Cropped images sent by the
 // page via postMessage are decoded and inferred here, never sent over HTTP.
-// Size of the pinned PP-OCRv6 model (scripts/download_model.py); compressed
-// HTTP response lengths are not reliable for decoded stream progress.
-const MODEL_BYTES = 76_629_984;
-const progress = (stage, loaded = 0) =>
-  self.postMessage({ stage, loaded, total: MODEL_BYTES });
+// The build injects the pinned URL, decoded byte count and hash.
+/* @pages-model */
+const progress = (stage, loaded = 0, source) =>
+  self.postMessage({ stage, loaded, total: MODEL.bytes, source });
 
-async function downloadModel() {
-  progress('download');
-  const response = await fetch('./model.onnx');
-  if (!response.ok) throw Error(`模型下载失败（HTTP ${response.status}）`);
-  if (!response.body) throw Error('浏览器无法读取模型下载流');
-
-  const buffer = new Uint8Array(MODEL_BYTES);
-  const reader = response.body.getReader();
-  let loaded = 0;
-  let lastReport = 0;
+async function fetchModel({ url, source, idleMs }) {
+  const controller = new AbortController();
+  let timer, reader;
+  const armTimeout = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(Error('模型下载超时')), idleMs);
+  };
+  progress('download', 0, source);
+  armTimeout();
   try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    });
+    if (!response.ok) throw Error(`模型下载失败（HTTP ${response.status}）`);
+    if (!response.body) throw Error('浏览器无法读取模型下载流');
+
+    const buffer = new Uint8Array(MODEL.bytes);
+    reader = response.body.getReader();
+    let loaded = 0;
+    let lastReport = 0;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      if (!value.byteLength) continue;
+      armTimeout();
       if (loaded + value.byteLength > buffer.length)
         throw Error('模型文件尺寸异常');
       buffer.set(value, loaded);
       loaded += value.byteLength;
       const now = performance.now();
       if (lastReport === 0 || now - lastReport >= 250) {
-        progress('download', loaded);
+        progress('download', loaded, source);
         lastReport = now;
       }
     }
+    clearTimeout(timer);
+    if (loaded !== buffer.length) throw Error('模型文件不完整');
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    const hash = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    if (hash !== MODEL.sha256) throw Error('模型 SHA-256 校验失败');
+    progress('download', loaded, source);
+    return buffer;
+  } catch (error) {
+    throw controller.signal.aborted ? controller.signal.reason : error;
   } finally {
-    reader.releaseLock();
+    clearTimeout(timer);
+    reader?.releaseLock();
+    controller.abort();
   }
-  if (loaded !== buffer.length) throw Error('模型文件不完整');
-  progress('download', loaded);
-  return buffer;
+}
+
+async function downloadModel() {
+  try {
+    return await fetchModel({ url: MODEL.mirror, source: 'mirror', idleMs: 15000 });
+  } catch (mirrorError) {
+    try {
+      return await fetchModel({ url: './model.onnx', source: 'pages', idleMs: 45000 });
+    } catch (pagesError) {
+      throw Error(`两个下载源均不可用（魔搭：${mirrorError.message}；GitHub Pages：${pagesError.message}）`);
+    }
+  }
 }
 
 let runtime;
