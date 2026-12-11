@@ -31,7 +31,10 @@ function createWindowCapture({ onEntry, onStatus }) {
       });
     } else if (stage === 'initializing') {
       armOcrTimeout(120000, 'OCR 初始化超时，请关闭占用内存的标签页后重试');
-      onStatus({ state: 'live', message: '模型已下载，正在初始化 OCR…' });
+      onStatus({
+        state: 'live',
+        message: source === 'cache' ? '已使用本地模型缓存，正在初始化 OCR…' : '模型已下载，正在初始化 OCR…',
+      });
     } else if (stage === 'ready') {
       armOcrTimeout(60000, 'OCR 已加载，但识别超时，请重新共享');
       onStatus({ state: 'live', message: 'OCR 已就绪，正在识别…' });
@@ -41,7 +44,7 @@ function createWindowCapture({ onEntry, onStatus }) {
   function runBrowserOcr(lines) {
     if (!worker) {
       // Version the worker URL so a previous cached worker cannot hide progress.
-      worker = new Worker('./ocr-v1/worker.js?v=3');
+      worker = new Worker('./ocr-v1/worker.js?v=4');
       worker.onmessage = ({ data }) => {
         if (!pending) return;
         if (data.stage) {
@@ -138,7 +141,7 @@ function createWindowCapture({ onEntry, onStatus }) {
     if (!images.length) return null;
     const missing = [...new Set(images.filter((image) => !cache.has(image)))];
     if (missing.length) {
-      if (browserOcr && !worker) onStatus({ state: 'live', message: '正在连接 OCR 模型下载…' });
+      if (browserOcr && !worker) onStatus({ state: 'live', message: '正在准备 OCR 模型…' });
       const data = await (browserOcr ? runBrowserOcr(missing) : runLocalService(missing));
       if (
         data.engine !== 'PP-OCRv6_medium_rec' ||

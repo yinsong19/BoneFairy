@@ -7,6 +7,17 @@
 const progress = (stage, loaded = 0, source) =>
   self.postMessage({ stage, loaded, total: MODEL.bytes, source });
 
+const MODEL_CACHE = 'bonefairy-ocr-models-v1';
+
+async function verifyModel(buffer) {
+  if (buffer.byteLength !== MODEL.bytes) throw Error('模型文件不完整');
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  const hash = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  if (hash !== MODEL.sha256) throw Error('模型 SHA-256 校验失败');
+}
+
 async function fetchModel({ url, source, idleMs }) {
   const controller = new AbortController();
   let timer, reader;
@@ -45,12 +56,7 @@ async function fetchModel({ url, source, idleMs }) {
       }
     }
     clearTimeout(timer);
-    if (loaded !== buffer.length) throw Error('模型文件不完整');
-    const digest = await crypto.subtle.digest('SHA-256', buffer);
-    const hash = Array.from(new Uint8Array(digest), (byte) =>
-      byte.toString(16).padStart(2, '0'),
-    ).join('');
-    if (hash !== MODEL.sha256) throw Error('模型 SHA-256 校验失败');
+    await verifyModel(buffer.subarray(0, loaded));
     progress('download', loaded, source);
     return buffer;
   } catch (error) {
@@ -74,10 +80,36 @@ async function downloadModel() {
   }
 }
 
+async function loadModel() {
+  // A virtual request key only used by Cache Storage, never fetched.
+  const key = new URL(`./model-cache/${MODEL.sha256}`, self.location.href).href;
+  let cache;
+  try {
+    cache = await self.caches?.open(MODEL_CACHE);
+    const saved = await cache?.match(key);
+    if (saved) {
+      const bytes = new Uint8Array(await saved.arrayBuffer());
+      await verifyModel(bytes);
+      return { bytes, cached: true };
+    }
+  } catch {
+    // A corrupt entry is replaced if the verified download can be saved.
+    // Blocked or unavailable storage must not prevent OCR.
+  }
+
+  const bytes = await downloadModel();
+  try {
+    await cache?.put(key, new Response(bytes));
+  } catch {
+    // Quota or storage permissions can forbid writing in some profiles.
+  }
+  return { bytes, cached: false };
+}
+
 let runtime;
 async function initialize() {
-  const model = await downloadModel();
-  progress('initializing');
+  const { bytes: model, cached } = await loadModel();
+  progress('initializing', MODEL.bytes, cached ? 'cache' : undefined);
   if (typeof ort === 'undefined') {
     importScripts('./ort.wasm.min.js');
     ort.env.wasm.numThreads = 1;
