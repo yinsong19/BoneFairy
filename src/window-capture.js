@@ -15,22 +15,54 @@ function createWindowCapture({ onEntry, onStatus }) {
     }
   }
 
+  function armOcrTimeout(delay, message) {
+    clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => cancelWorker(Error(message)), delay);
+  }
+
+  function onOcrProgress({ stage, loaded, total }) {
+    if (stage === 'download') {
+      armOcrTimeout(60000, '模型下载 60 秒未收到新数据，请检查网络后重新共享');
+      const percent = Math.floor(loaded / total * 100);
+      const mb = (size) => (size / 1048576).toFixed(1);
+      onStatus({
+        state: 'live',
+        message: `下载 OCR 模型 ${percent}%（${mb(loaded)} / ${mb(total)} MiB）`,
+      });
+    } else if (stage === 'initializing') {
+      armOcrTimeout(120000, 'OCR 初始化超时，请关闭占用内存的标签页后重试');
+      onStatus({ state: 'live', message: '模型已下载，正在初始化 OCR…' });
+    } else if (stage === 'ready') {
+      armOcrTimeout(60000, 'OCR 已加载，但识别超时，请重新共享');
+      onStatus({ state: 'live', message: 'OCR 已就绪，正在识别…' });
+    }
+  }
+
   function runBrowserOcr(lines) {
     if (!worker) {
-      worker = new Worker('./ocr-v1/worker.js');
+      // Version the worker URL so a previous cached worker cannot hide progress.
+      worker = new Worker('./ocr-v1/worker.js?v=2');
       worker.onmessage = ({ data }) => {
         if (!pending) return;
+        if (data.stage) {
+          onOcrProgress(data);
+          return;
+        }
+        if (data.error) {
+          cancelWorker(Error(data.error));
+          return;
+        }
         const request = pending;
         pending = null;
         clearTimeout(request.timer);
-        if (data.error) request.reject(Error(data.error));
-        else request.resolve(data);
+        request.resolve(data);
       };
-      worker.onerror = () => cancelWorker(Error('浏览器 OCR 加载失败'));
+      worker.onerror = () => cancelWorker(Error('浏览器 OCR 组件加载失败，请刷新后重新共享'));
     }
     if (pending) throw Error('浏览器 OCR 正在处理上一帧');
     return new Promise((resolve, reject) => {
-      pending = { resolve, reject, timer: setTimeout(() => cancelWorker(Error('浏览器 OCR 超时')), 120000) };
+      pending = { resolve, reject };
+      armOcrTimeout(60000, 'OCR 长时间无响应，请检查网络后重新共享');
       try {
         worker.postMessage({ lines });
       } catch (error) {
@@ -106,7 +138,7 @@ function createWindowCapture({ onEntry, onStatus }) {
     if (!images.length) return null;
     const missing = [...new Set(images.filter((image) => !cache.has(image)))];
     if (missing.length) {
-      if (browserOcr && !worker) onStatus({ state: 'live', message: '正在加载本地 OCR 模型…' });
+      if (browserOcr && !worker) onStatus({ state: 'live', message: '正在连接 OCR 模型下载…' });
       const data = await (browserOcr ? runBrowserOcr(missing) : runLocalService(missing));
       if (
         data.engine !== 'PP-OCRv6_medium_rec' ||

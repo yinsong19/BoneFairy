@@ -2,20 +2,62 @@
 
 // This worker only downloads static model files. Cropped images sent by the
 // page via postMessage are decoded and inferred here, never sent over HTTP.
-importScripts('./ort.wasm.min.js');
-ort.env.wasm.numThreads = 1;
-ort.env.wasm.proxy = false;
-ort.env.wasm.wasmPaths = new URL('./', self.location.href).href;
+// Size of the pinned PP-OCRv6 model (scripts/download_model.py); compressed
+// HTTP response lengths are not reliable for decoded stream progress.
+const MODEL_BYTES = 76_629_984;
+const progress = (stage, loaded = 0) =>
+  self.postMessage({ stage, loaded, total: MODEL_BYTES });
+
+async function downloadModel() {
+  progress('download');
+  const response = await fetch('./model.onnx');
+  if (!response.ok) throw Error(`模型下载失败（HTTP ${response.status}）`);
+  if (!response.body) throw Error('浏览器无法读取模型下载流');
+
+  const buffer = new Uint8Array(MODEL_BYTES);
+  const reader = response.body.getReader();
+  let loaded = 0;
+  let lastReport = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (loaded + value.byteLength > buffer.length)
+        throw Error('模型文件尺寸异常');
+      buffer.set(value, loaded);
+      loaded += value.byteLength;
+      const now = performance.now();
+      if (lastReport === 0 || now - lastReport >= 250) {
+        progress('download', loaded);
+        lastReport = now;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (loaded !== buffer.length) throw Error('模型文件不完整');
+  progress('download', loaded);
+  return buffer;
+}
 
 let runtime;
 async function initialize() {
-  const [session, response] = await Promise.all([
-    ort.InferenceSession.create('./model.onnx', { executionProviders: ['wasm'] }),
-    fetch('./characters.json'),
-  ]);
+  const model = await downloadModel();
+  progress('initializing');
+  if (typeof ort === 'undefined') {
+    importScripts('./ort.wasm.min.js');
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = false;
+    ort.env.wasm.wasmPaths = new URL('./', self.location.href).href;
+  }
+  const response = await fetch('./characters.json');
   if (!response.ok) throw Error('字符表加载失败');
   const characters = await response.json();
   if (!Array.isArray(characters)) throw Error('字符表格式异常');
+  const session = await ort.InferenceSession.create(model, {
+    executionProviders: ['wasm'],
+  });
+  progress('ready');
   return { session, characters };
 }
 
