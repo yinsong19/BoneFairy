@@ -37,6 +37,7 @@ src/ledger.css
 src/ledger.js
 src/lexicon.js
 src/npcs.json
+src/ocr/cache-service-worker.js
 src/ocr/worker.js
 src/official-items.json
 src/page.html
@@ -51,8 +52,10 @@ tests/contrast.test.cjs
 tests/dictionary.test.cjs
 tests/inference.test.cjs
 tests/ledger.test.cjs
+tests/model-download.test.cjs
 tests/prices.test.cjs
 tests/recognition.test.cjs
+tests/runtime-cache.test.cjs
 tests/visuals.test.cjs
 tests/test_server.py
 """.split()

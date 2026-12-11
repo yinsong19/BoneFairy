@@ -2,8 +2,41 @@
 /** Window capture + task-bar OCR. No DOM selectors or ledger writes live here. */
 function createWindowCapture({ onEntry, onStatus }) {
   const browserOcr = typeof BROWSER_OCR !== 'undefined' && BROWSER_OCR;
+  const workerURL = typeof OCR_WORKER_URL !== 'undefined' ? OCR_WORKER_URL : './ocr-v1/worker.js';
+  const cacheReady = browserOcr ? prepareRuntimeCache() : null;
   let worker = null;
   let pending = null;
+
+  async function prepareRuntimeCache() {
+    try {
+      if (!navigator.serviceWorker || typeof OCR_WORKER_URL === 'undefined') return;
+      const manager = navigator.serviceWorker;
+      const url = new URL('./ocr-cache.js', location.href);
+      const registration = manager.register(url.href);
+      const controlled = () => manager.controller?.scriptURL === url.href;
+      if (controlled()) {
+        registration.catch(() => {});
+        return;
+      }
+      // Capture's click cannot wait for activation (Chrome needs the click's
+      // user gesture). Wait before the first OCR request instead, and give
+      // up promptly if browser settings prevent service worker control.
+      await new Promise((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          manager.removeEventListener('controllerchange', onChange);
+          resolve();
+        };
+        const onChange = () => { if (controlled()) finish(); };
+        const timer = setTimeout(finish, 3000);
+        manager.addEventListener('controllerchange', onChange);
+        registration.catch(finish);
+        onChange();
+      });
+    } catch {
+      // OCR still runs without the optional runtime cache.
+    }
+  }
 
   function cancelWorker(error) {
     worker?.terminate();
@@ -43,8 +76,7 @@ function createWindowCapture({ onEntry, onStatus }) {
 
   function runBrowserOcr(lines) {
     if (!worker) {
-      // Version the worker URL so a previous cached worker cannot hide progress.
-      worker = new Worker('./ocr-v1/worker.js?v=4');
+      worker = new Worker(workerURL);
       worker.onmessage = ({ data }) => {
         if (!pending) return;
         if (data.stage) {
@@ -141,7 +173,11 @@ function createWindowCapture({ onEntry, onStatus }) {
     if (!images.length) return null;
     const missing = [...new Set(images.filter((image) => !cache.has(image)))];
     if (missing.length) {
-      if (browserOcr && !worker) onStatus({ state: 'live', message: '正在准备 OCR 模型…' });
+      if (browserOcr && !worker) {
+        onStatus({ state: 'live', message: '正在准备 OCR 模型…' });
+        await cacheReady;
+        if (generation !== epoch) return null;
+      }
       const data = await (browserOcr ? runBrowserOcr(missing) : runLocalService(missing));
       if (
         data.engine !== 'PP-OCRv6_medium_rec' ||

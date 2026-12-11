@@ -17,9 +17,11 @@ DATA = {
 }
 
 
-def build(output=ROOT / "index.html", *, hosted_manual=False, browser_ocr=False):
+def build(output=ROOT / "index.html", *, hosted_manual=False, browser_ocr=False, ocr_worker_url=None):
     constants = [f"const HOSTED_MANUAL={json.dumps(hosted_manual or browser_ocr)};",
                  f"const BROWSER_OCR={json.dumps(browser_ocr)};"]
+    if ocr_worker_url:
+        constants.append(f"const OCR_WORKER_URL={json.dumps(ocr_worker_url)};")
     for name, path in DATA.items():
         value = {} if name == "ITEM_IMAGES" and (hosted_manual or browser_ocr or not path.is_file()) else json.loads(path.read_text(encoding="utf-8"))
         constants.append(f"const {name}={json.dumps(value, ensure_ascii=False, separators=(',', ':'))};")

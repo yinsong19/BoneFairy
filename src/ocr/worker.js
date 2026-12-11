@@ -1,6 +1,6 @@
 'use strict';
 
-// This worker only downloads static model files. Cropped images sent by the
+// This worker only downloads static OCR files. Cropped images sent by the
 // page via postMessage are decoded and inferred here, never sent over HTTP.
 // The build injects the pinned URL, decoded byte count and hash.
 /* @pages-model */
@@ -107,16 +107,25 @@ async function loadModel() {
 }
 
 let runtime;
+function runtimeURL(name) {
+  const url = new URL(name, self.location.href);
+  url.searchParams.set('v', MODEL.runtime[name]);
+  return url.href;
+}
+
 async function initialize() {
   const { bytes: model, cached } = await loadModel();
   progress('initializing', MODEL.bytes, cached ? 'cache' : undefined);
   if (typeof ort === 'undefined') {
-    importScripts('./ort.wasm.min.js');
+    importScripts(runtimeURL('ort.wasm.min.js'));
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.proxy = false;
-    ort.env.wasm.wasmPaths = new URL('./', self.location.href).href;
+    ort.env.wasm.wasmPaths = {
+      mjs: runtimeURL('ort-wasm-simd-threaded.mjs'),
+      wasm: runtimeURL('ort-wasm-simd-threaded.wasm'),
+    };
   }
-  const response = await fetch('./characters.json');
+  const response = await fetch(runtimeURL('characters.json'));
   if (!response.ok) throw Error('字符表加载失败');
   const characters = await response.json();
   if (!Array.isArray(characters)) throw Error('字符表格式异常');

@@ -75,7 +75,10 @@ def stage(output, cache, model):
     for name in NOTICE_FILES:
         shutil.copyfile(cache / f"ORT-{name}", assets / f"ORT-{name}")
     shutil.copyfile(model, assets / "model.onnx")
-    model_config = {"mirror": MODEL_MIRROR, "bytes": model.stat().st_size, "sha256": MODEL_SHA}
+    (assets / "characters.json").write_text(json.dumps(chars, ensure_ascii=False), encoding="utf-8")
+    runtime = {name: digest(assets / name) for name in (*ORT_FILES, "characters.json")}
+    model_config = {"mirror": MODEL_MIRROR, "bytes": model.stat().st_size, "sha256": MODEL_SHA,
+                    "runtime": runtime}
     worker = (ROOT / "src" / "ocr" / "worker.js").read_text(encoding="utf-8")
     marker = "/* @pages-model */"
     if worker.count(marker) != 1:
@@ -83,8 +86,9 @@ def stage(output, cache, model):
     (assets / "worker.js").write_text(
         worker.replace(marker, f"const MODEL = {json.dumps(model_config)};"), encoding="utf-8"
     )
-    (assets / "characters.json").write_text(json.dumps(chars, ensure_ascii=False), encoding="utf-8")
-    build(output / "index.html", browser_ocr=True)
+    shutil.copyfile(ROOT / "src" / "ocr" / "cache-service-worker.js", output / "ocr-cache.js")
+    worker_sha = digest(assets / "worker.js")
+    build(output / "index.html", browser_ocr=True, ocr_worker_url=f"./ocr-v1/worker.js?v={worker_sha}")
     (output / ".nojekyll").touch()
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copyfile(ROOT / name, output / name)

@@ -79,6 +79,8 @@ jobs:
             sleep 8
           done
           grep -q 'const BROWSER_OCR=true;' /tmp/pages.html
+          curl -fsSI --retry 3 --max-time 15 "$base/ocr-cache.js" > /tmp/pages-header
+          grep -qiE '^content-type: (application|text)/javascript' /tmp/pages-header
           for file in worker.js characters.json model.onnx ort.wasm.min.js ort-wasm-simd-threaded.mjs ort-wasm-simd-threaded.wasm; do
             curl -fsSI --retry 3 --max-time 15 "$base/ocr-v1/$file" > /tmp/pages-header
             if [[ "$file" == *.wasm ]]; then
