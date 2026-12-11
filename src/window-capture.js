@@ -39,7 +39,10 @@ function createWindowCapture({ onEntry, onStatus }) {
   }
 
   function cancelWorker(error) {
-    worker?.terminate();
+    if (worker) {
+      worker.onmessage = worker.onerror = null;
+      worker.terminate();
+    }
     worker = null;
     if (pending) {
       clearTimeout(pending.timer);
@@ -50,10 +53,17 @@ function createWindowCapture({ onEntry, onStatus }) {
 
   function armOcrTimeout(delay, message) {
     clearTimeout(pending.timer);
-    pending.timer = setTimeout(() => cancelWorker(Error(message)), delay);
+    pending.timer = setTimeout(() => cancelWorker(ocrError(message, pending.stage)), delay);
+  }
+
+  function ocrError(message, stage) {
+    const error = Error(message);
+    error.retryRuntime = ['bootstrap', 'runtime-script', 'charset', 'session'].includes(stage);
+    return error;
   }
 
   function onOcrProgress({ stage, loaded, total, source }) {
+    pending.stage = stage;
     if (stage === 'download') {
       armOcrTimeout(60000, '模型下载 60 秒未收到新数据，请检查网络后重新共享');
       const percent = Math.floor(loaded / total * 100);
@@ -62,21 +72,33 @@ function createWindowCapture({ onEntry, onStatus }) {
         state: 'live',
         message: `${source === 'mirror' ? '魔搭' : 'GitHub Pages 备用源'} · 下载 OCR 模型 ${percent}%（${mb(loaded)} / ${mb(total)} MiB）`,
       });
-    } else if (stage === 'initializing') {
-      armOcrTimeout(120000, 'OCR 初始化超时，请关闭占用内存的标签页后重试');
+    } else if (stage === 'runtime-script') {
+      armOcrTimeout(30000, 'ONNX Runtime 脚本加载超时');
       onStatus({
         state: 'live',
-        message: source === 'cache' ? '已使用本地模型缓存，正在初始化 OCR…' : '模型已下载，正在初始化 OCR…',
+        message: `${source === 'cache' ? '已使用本地模型缓存' : '模型已下载'} · 正在加载 ONNX Runtime…`,
       });
+    } else if (stage === 'charset') {
+      armOcrTimeout(30000, 'OCR 字符表加载超时');
+      onStatus({ state: 'live', message: '正在加载 OCR 字符表…' });
+    } else if (stage === 'session') {
+      armOcrTimeout(60000, 'WASM／推理引擎初始化超时，请关闭其他占用内存的标签页后重试');
+      onStatus({ state: 'live', message: '正在加载 WASM 并启动推理引擎…' });
     } else if (stage === 'ready') {
       armOcrTimeout(60000, 'OCR 已加载，但识别超时，请重新共享');
       onStatus({ state: 'live', message: 'OCR 已就绪，正在识别…' });
     }
   }
 
-  function runBrowserOcr(lines) {
+  function runBrowserOcr(lines, direct = false) {
     if (!worker) {
-      worker = new Worker(workerURL);
+      const url = new URL(workerURL, location.href);
+      if (direct) url.searchParams.set('direct', '1');
+      try {
+        worker = new Worker(url.href);
+      } catch (error) {
+        throw ocrError(error.message, 'bootstrap');
+      }
       worker.onmessage = ({ data }) => {
         if (!pending) return;
         if (data.stage) {
@@ -84,7 +106,7 @@ function createWindowCapture({ onEntry, onStatus }) {
           return;
         }
         if (data.error) {
-          cancelWorker(Error(data.error));
+          cancelWorker(ocrError(data.error, pending.stage));
           return;
         }
         const request = pending;
@@ -92,18 +114,29 @@ function createWindowCapture({ onEntry, onStatus }) {
         clearTimeout(request.timer);
         request.resolve(data);
       };
-      worker.onerror = () => cancelWorker(Error('浏览器 OCR 组件加载失败，请刷新后重新共享'));
+      worker.onerror = () =>
+        cancelWorker(ocrError('浏览器 OCR 组件加载失败', pending?.stage));
     }
     if (pending) throw Error('浏览器 OCR 正在处理上一帧');
     return new Promise((resolve, reject) => {
-      pending = { resolve, reject };
-      armOcrTimeout(60000, 'OCR 长时间无响应，请检查网络后重新共享');
+      pending = { resolve, reject, stage: 'bootstrap' };
+      armOcrTimeout(30000, 'OCR Worker 加载或模型缓存读取超时');
       try {
         worker.postMessage({ lines });
       } catch (error) {
         cancelWorker(error);
       }
     });
+  }
+
+  async function readBrowserOcr(lines, generation) {
+    try {
+      return await runBrowserOcr(lines);
+    } catch (error) {
+      if (!error.retryRuntime || generation !== epoch) throw error;
+      onStatus({ state: 'live', message: `${error.message} · 正在绕过组件缓存重试…` });
+      return runBrowserOcr(lines, true);
+    }
   }
 
   async function runLocalService(lines) {
@@ -178,7 +211,7 @@ function createWindowCapture({ onEntry, onStatus }) {
         await cacheReady;
         if (generation !== epoch) return null;
       }
-      const data = await (browserOcr ? runBrowserOcr(missing) : runLocalService(missing));
+      const data = await (browserOcr ? readBrowserOcr(missing, generation) : runLocalService(missing));
       if (
         data.engine !== 'PP-OCRv6_medium_rec' ||
         data.lines?.length !== missing.length

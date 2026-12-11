@@ -38,6 +38,7 @@ function harness(serve, storage) {
       events.fetch({
         request: new Request(target, options),
         respondWith: (value) => { response = value; },
+        waitUntil: () => {},
       });
       return response;
     },
@@ -50,12 +51,33 @@ test('intercepts only allowlisted GET requests with a version and correct scope'
   for (const target of [
     scope, scope + 'ocr-cache.js', scope + 'ocr-v1/worker.js', url('model.onnx', 'test'),
     resource.replace('/BoneFairy/', '/chonghuan/'),
-    resource.replace(origin, 'https://elsewhere.test'), resource + '&other=1',
+    resource.replace(origin, 'https://elsewhere.test'), resource + '&direct=1', resource + '&other=1',
   ]) {
     assert.equal(h.request(target), undefined);
   }
   assert.equal(h.request(resource, { method: 'POST' }), undefined);
   assert.equal(h.request(resource, { headers: { Range: 'bytes=0-3' } }), undefined);
+});
+
+test('serves verified bytes before a slow cache write completes', async () => {
+  let completeWrite;
+  const write = new Promise((resolve) => { completeWrite = resolve; });
+  const h = harness(() => new Response('valid'), {
+    async open() { return { async match() {}, put: () => write }; },
+  });
+  let timer;
+  try {
+    const response = await Promise.race([
+      h.request(url('worker.js', 'valid')),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('blocked on disk write')), 1000);
+      }),
+    ]);
+    assert.equal(await response.text(), 'valid');
+  } finally {
+    clearTimeout(timer);
+    completeWrite();
+  }
 });
 
 test('a changed version alone fetches again and keeps unchanged components', async () => {

@@ -110,12 +110,13 @@ let runtime;
 function runtimeURL(name) {
   const url = new URL(name, self.location.href);
   url.searchParams.set('v', MODEL.runtime[name]);
+  if (new URL(self.location.href).searchParams.has('direct')) url.searchParams.set('direct', '1');
   return url.href;
 }
 
 async function initialize() {
   const { bytes: model, cached } = await loadModel();
-  progress('initializing', MODEL.bytes, cached ? 'cache' : undefined);
+  progress('runtime-script', MODEL.bytes, cached ? 'cache' : undefined);
   if (typeof ort === 'undefined') {
     importScripts(runtimeURL('ort.wasm.min.js'));
     ort.env.wasm.numThreads = 1;
@@ -125,10 +126,12 @@ async function initialize() {
       wasm: runtimeURL('ort-wasm-simd-threaded.wasm'),
     };
   }
+  progress('charset');
   const response = await fetch(runtimeURL('characters.json'));
   if (!response.ok) throw Error('字符表加载失败');
   const characters = await response.json();
   if (!Array.isArray(characters)) throw Error('字符表格式异常');
+  progress('session');
   const session = await ort.InferenceSession.create(model, {
     executionProviders: ['wasm'],
   });
