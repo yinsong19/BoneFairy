@@ -1,0 +1,27 @@
+# Build output
+/index.html
+/dist/
+
+# Local data and optional external assets
+/assets/
+/runtime/*.onnx
+/runtime/desktop-deps/
+/verification/
+/tests/fixtures/private/
+*.log
+*.zip
+*.tar.gz
+.env
+.env.*
+*.pem
+*.key
+
+# Language, OS and editor state
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+node_modules/
+.DS_Store
+.idea/
+.vscode/

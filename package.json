@@ -1,0 +1,11 @@
+{
+  "name": "mhxy-run-ledger",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local task-ring ledger and OCR assistant",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test"
+  }
+}

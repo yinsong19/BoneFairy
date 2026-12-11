@@ -1,0 +1,62 @@
+# 跑环账本
+
+梦幻西游宠环与任务链的本地 Web 账本。可手动记账，也可用 Chrome 共享游戏窗口，由本机 OCR 预填环号、任务、物品和参考价。**不会替你操作游戏、自动入账或猜实付。**
+
+- 宠环 100 环、任务链 300 环，可直接查看或补记任意一环。
+- 识别到明确目标就锁定草稿，下一环继续识别；已入账内容不会被 OCR 修改。
+- 60／70／80 武器与装备独立设价，实付和参考价分开。
+- 支持词条编辑、历史记录和 JSON 导出。资料来源见[第三方说明](THIRD_PARTY_NOTICES.md)。
+
+## 快速开始
+
+推荐 Python 3.12 和桌面 Chrome（支持 Web Locks 和窗口共享）。只用手动记账时，无需安装 Python 三方库或下载模型。
+
+```sh
+python scripts/build.py
+python start.py --manual
+```
+
+页面默认打开 [http://127.0.0.1:18765/](http://127.0.0.1:18765/)。若系统命令为 `python3`，请替换命令中的 `python`。Windows 也可在构建后运行 `start-windows.cmd --manual`。
+
+### 启用本机 OCR
+
+Windows PowerShell：
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts/download_model.py
+.\.venv\Scripts\python.exe scripts/build.py
+.\.venv\Scripts\python.exe start.py
+```
+
+macOS/Linux 对应的虚拟环境 Python 路径为 `.venv/bin/python`。下载脚本从固定的 [RapidOCR 模型发布记录](https://github.com/RapidAI/RapidOCR/blob/main/python/rapidocr/default_models.yaml)获取并核验 ONNX 文件；服务启动时不会自行下载。也可以用 `--model /path/to/rec.onnx` 指定同一模型。其他选项见 `python start.py --help`。
+
+在页面「开始本轮」后点击「共享游戏窗口」，选择未最小化的游戏窗口，保持右侧任务栏可见。锁定仅表示识别完成，仍可人工更正并点「核对并记录」。缩放、遮挡或界面更新可能影响 OCR；识别不准时可手动补录。
+
+> 只在本机使用，不要将此服务直接暴露到局域网或互联网。账本保存在浏览器的当前地址下；改变地址或端口会看到不同存档。清除浏览器数据前请先从页面导出。
+
+公开源码默认用类型 SVG 图标，不携带游戏官网图片或模型文件。已有使用权的本地图可通过 `assets/item-images.local.json` 配置，格式为 `{"物品名":{"path":"assets/items-v15/<20位小写十六进制>.png"}}`，放置相应文件并重新构建即可；不会发送外部图片请求。
+
+## 开发与测试
+
+开发推荐 Node.js 24；前端无 npm 运行依赖。基础测试不需要 OCR 模型：
+
+```sh
+python scripts/build.py
+npm test
+python -m unittest discover -s tests
+```
+
+- [架构说明](docs/ARCHITECTURE.md) · [贡献指南](CONTRIBUTING.md) · [发布检查](docs/RELEASING.md)
+- [更新记录](CHANGELOG.md) · [安全报告](SECURITY.md) · [MIT 许可证](LICENSE)
+
+### 可选：网页内 OCR
+
+`python scripts/build.py --browser-ocr --output <目标目录>/index.html` 构建浏览器推理版。它需要 HTTPS（本机 localhost 可测试），以及同目录 `ocr-v1/` 下的 `src/ocr/worker.js`、ONNX Runtime Web 1.23.2 的 `ort.wasm.min.js`、`ort-wasm-simd-threaded.mjs`、`ort-wasm-simd-threaded.wasm`，已校验的 PP-OCRv6 权重 `model.onnx`，及从模型元数据 `character` 按换行拆分、在开头加入空串且末尾加空格的 JSON 字符数组 `characters.json`。WASM 需以 `application/wasm` 提供。首次共享需加载静态模型文件，并在浏览器 Worker 内处理任务行；该构建不使用 OCR HTTP API。网页与本机版的账本不同源，不会自动互相读取。
+
+### GitHub Pages 公开版
+
+本仓库通过 GitHub Actions 自动构建和发布。发布产物只有网页及经 SHA-256 校验的模型、字符表和 WASM，不包含私有截图、账本或部署备份。`main` 更新后自动部署；仓库管理员也可以手动运行 **Publish BoneFairy to GitHub Pages**。需要先在 **Settings → Pages → Source** 选择 **GitHub Actions**。
+
+使用桌面 Chrome 打开 Pages 地址，开始一轮后点「共享游戏窗口」。首次启用需下载约 84 MiB 静态资源；加载或识别失败时仍可手动记账。模型在浏览器 Worker 内执行，截图不会发送到服务器。账本仅保存在自己的浏览器中，不跨设备同步；可使用「导出记录」备份。公开站点不绑定原域名，也不使用腾讯云的 OCR 服务。

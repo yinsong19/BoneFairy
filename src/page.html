@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>跑环账本</title>
+    <style>
+      /* BUILD_CSS */
+    </style>
+  </head>
+  <body>
+    <a href="#main-workspace" class="skip-link">跳至账本</a>
+    <div class="app-shell">
+      <header class="topbar">
+        <h1 class="brand">跑环账本</h1>
+        <nav class="mode-nav" aria-label="玩法">
+          <button data-mode="pet" class="active">宠环</button
+          ><button data-mode="chain">任务链</button>
+        </nav>
+        <button id="overview-open" class="secondary">100 环总览</button>
+        <div class="capture-controls">
+          <span id="capture-status" class="capture-status" role="status"
+            >未共享</span
+          ><button id="share" class="primary">共享游戏窗口</button
+          ><button id="stop" class="secondary" disabled>停止</button>
+        </div>
+      </header>
+      <main class="workspace" id="main-workspace">
+        <div class="page-head">
+          <div>
+            <h2 id="page-title" class="page-title">宠环</h2>
+            <span id="run-caption" class="muted"></span>
+          </div>
+          <div class="page-actions">
+            <button id="prices-open" class="quiet">价格设置</button
+            ><button id="dictionary-open" class="quiet">字典</button
+            ><button id="export-data" class="quiet">导出记录</button
+            ><button id="new-run" class="primary">开始本轮</button
+            ><button id="finish-run" class="secondary" hidden>结束本轮</button>
+          </div>
+        </div>
+        <nav class="view-tabs" aria-label="轮次">
+          <button data-view="current" class="active">本轮记录</button
+          ><button data-view="history">历史轮次</button
+          ><select id="run-select" aria-label="进行中轮次" hidden></select>
+        </nav>
+        <div id="notice" class="notice" role="status" hidden></div>
+        <section
+          id="summary"
+          class="summary-strip"
+          aria-label="本轮成本"
+        ></section>
+        <section id="history-panel" hidden></section>
+        <section id="run-panel">
+          <div class="run-layout">
+            <aside id="entry-panel" class="entry-panel"></aside>
+            <section class="records-panel">
+              <div class="panel-head">
+                <h3>过程记录</h3>
+                <button id="manual-add" class="secondary">手动补录</button>
+              </div>
+              <div id="records-table" class="table-wrap"></div>
+            </section>
+          </div>
+          <section class="results-panel">
+            <div class="panel-head">
+              <h3>结果物品</h3>
+              <button id="result-add" class="secondary">添加结果</button>
+            </div>
+            <div id="results-table" class="table-wrap"></div>
+          </section>
+        </section>
+        <details class="log-panel">
+          <summary>识别日志 <span id="log-count"></span></summary>
+          <div id="log-lines"></div>
+        </details>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="alert" hidden></div>
+    <script>
+      /* BUILD_JS */
+    </script>
+  </body>
+</html>
