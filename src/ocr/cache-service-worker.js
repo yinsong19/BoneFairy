@@ -1,7 +1,7 @@
 'use strict';
 
-// Only these versioned static files are intercepted. Navigation, capture
-// frames, model mirror requests and all other traffic are left alone.
+// Intercept only versioned runtime files and catalogue image requests.
+const itemURLs = new Set(/* @item-urls */);
 const CACHE = 'bonefairy-ocr-runtime-v1';
 const assets = new URL('./ocr-v1/', self.registration.scope);
 const allowed = new Set([
@@ -44,6 +44,13 @@ async function serveRuntime(request, expected) {
 self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method === 'GET' && request.destination === 'image' && itemURLs.has(request.url)) {
+    // Use the browser HTTP cache, not Cache Storage: opaque cross-origin
+    // responses can consume several MiB of quota per tiny thumbnail.
+    event.respondWith(fetch(request, { cache: 'force-cache', credentials: 'omit' }));
+    return;
+  }
   const version = runtimeVersion(event.request);
   if (!version) return;
   const result = serveRuntime(event.request, version);

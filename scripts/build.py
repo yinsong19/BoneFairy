@@ -22,6 +22,8 @@ def build(output=ROOT / "index.html", *, hosted_manual=False, browser_ocr=False,
                  f"const BROWSER_OCR={json.dumps(browser_ocr)};"]
     if ocr_worker_url:
         constants.append(f"const OCR_WORKER_URL={json.dumps(ocr_worker_url)};")
+        urls = json.loads((SRC / "item-urls.json").read_text(encoding="utf-8"))
+        constants.append(f"const ITEM_URLS={json.dumps(urls, ensure_ascii=False, separators=(',', ':'))};")
     for name, path in DATA.items():
         value = {} if name == "ITEM_IMAGES" and (hosted_manual or browser_ocr or not path.is_file()) else json.loads(path.read_text(encoding="utf-8"))
         constants.append(f"const {name}={json.dumps(value, ensure_ascii=False, separators=(',', ':'))};")
@@ -33,7 +35,8 @@ def build(output=ROOT / "index.html", *, hosted_manual=False, browser_ocr=False,
         raise ValueError("Expected one placeholder for JS and CSS")
     if browser_ocr:
         policy = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
-                  "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                  "style-src 'unsafe-inline'; img-src 'self' data: https://xyq.163.com "
+                  "https://nie.res.netease.com https://xyq.res.netease.com; connect-src 'self'; "
                   "worker-src 'self'; base-uri 'none'; form-action 'none'")
         import html
         page = page.replace("<head>", '<head>\n    <meta http-equiv="Content-Security-Policy" content="' +

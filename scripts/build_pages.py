@@ -86,7 +86,11 @@ def stage(output, cache, model):
     (assets / "worker.js").write_text(
         worker.replace(marker, f"const MODEL = {json.dumps(model_config)};"), encoding="utf-8"
     )
-    shutil.copyfile(ROOT / "src" / "ocr" / "cache-service-worker.js", output / "ocr-cache.js")
+    image_urls = json.loads((ROOT / "src" / "item-urls.json").read_text(encoding="utf-8"))
+    service = (ROOT / "src" / "ocr" / "cache-service-worker.js").read_text(encoding="utf-8")
+    (output / "ocr-cache.js").write_text(
+        service.replace("/* @item-urls */", json.dumps(sorted(set(image_urls.values())))), encoding="utf-8"
+    )
     worker_sha = digest(assets / "worker.js")
     build(output / "index.html", browser_ocr=True, ocr_worker_url=f"./ocr-v1/worker.js?v={worker_sha}")
     (output / ".nojekyll").touch()

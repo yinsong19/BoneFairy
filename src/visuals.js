@@ -2,6 +2,7 @@
 /** Presentation only: exact local art or original thumbnails, with type icons as fallback. */
 const Visuals = (() => {
   const art = typeof ITEM_IMAGES !== 'undefined' ? ITEM_IMAGES : {};
+  const urls = typeof ITEM_URLS !== 'undefined' ? ITEM_URLS : {};
   const dictionary =
     typeof Dictionary !== 'undefined' ? Dictionary : require('./catalog.js');
   const thumbnails =
@@ -140,7 +141,11 @@ const Visuals = (() => {
   }
   function imageFor(name) {
     // Do not fuzzy-match illustration identity, even if recognition offers a candidate.
-    const value = art[String(name || '').trim()];
+    const key = String(name || '').trim();
+    const url = urls[key];
+    if (typeof url === 'string' && /^https:\/\/(?:xyq\.163\.com|(?:nie|xyq)\.res\.netease\.com)\//.test(url))
+      return { path: url };
+    const value = art[key];
     return value &&
       /^assets\/items-v15\/[a-f0-9]{20}\.(png|jpg|gif|webp)$/.test(value.path)
       ? value
@@ -156,16 +161,18 @@ const Visuals = (() => {
     host.dataset.imageState = fallback;
     host.title = thumbnail ? '自绘缩略图 · ' + name : '类型图标';
     host.append(thumbnail || typeIcon(type));
-    const image = imageFor(name);
+    const image = type === 'NPC' ? null : imageFor(name);
     if (image) {
       const img = document.createElement('img');
       img.width = 48;
       img.height = 48;
       img.alt = name + '（官网物品图）';
+      img.referrerPolicy = 'no-referrer';
       img.loading = lazy ? 'lazy' : 'eager';
       img.decoding = 'async';
       img.onload = () => {
         host.dataset.imageState = 'loaded';
+        host.title = name;
       };
       img.onerror = () => {
         img.remove();
@@ -173,7 +180,7 @@ const Visuals = (() => {
       };
       img.src = image.path;
       host.append(img);
-      host.dataset.sourcePage = image.sourcePage;
+      if (image.sourcePage) host.dataset.sourcePage = image.sourcePage;
     }
     return host;
   }

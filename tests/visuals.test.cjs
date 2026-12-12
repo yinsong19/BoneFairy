@@ -16,6 +16,7 @@ assert.equal(visuals.imageFor('乌金鬼头镰'), null, 'public build does not b
 const context = vm.createContext({
   Dictionary: {},
   ItemThumbnails: thumbnails,
+  ITEM_URLS: { ...require('../src/item-urls.json'), 非法: 'https://xyq.163.com.example.org/item.jpg' },
   ITEM_IMAGES: {
     合成测试样品: { path: 'assets/items-v15/00000000000000000000.png' },
     外链: { path: 'https://example.invalid/image.png' },
@@ -25,6 +26,13 @@ vm.runInContext(fs.readFileSync('src/visuals.js', 'utf8'), context);
 assert.ok(vm.runInContext("Visuals.imageFor('合成测试样品')", context));
 assert.equal(vm.runInContext("Visuals.imageFor('合成测试')", context), null);
 assert.equal(vm.runInContext("Visuals.imageFor('外链')", context), null);
+assert.equal(vm.runInContext("Visuals.imageFor('非法')", context), null);
+assert.equal(vm.runInContext("Visuals.imageFor('乌金鬼头镰').path", context),
+  'https://xyq.163.com/images/introduce/daoju/0019.jpg');
+assert.equal(vm.runInContext("Visuals.imageFor('乌金鬼头')", context), null);
+for (const url of Object.values(require('../src/item-urls.json'))) {
+  assert.match(url, /^https:\/\/(?:xyq\.163\.com|(?:nie|xyq)\.res\.netease\.com)\//);
+}
 
 const describe = (name) => thumbnails.spec(dictionary.lookup(name));
 assert.equal(describe('乌金鬼头镰').shape, 'scythe');
