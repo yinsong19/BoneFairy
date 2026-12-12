@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 MODULES = (
     "tracker-font", "tracker-engine", "lexicon", "catalog", "classify", "ledger",
-    "prices", "recognition", "window-capture", "visuals", "ledger-app",
+    "prices", "recognition", "window-capture", "item-thumbnails", "visuals", "ledger-app",
 )
 DATA = {
     "OFFICIAL_ITEMS": SRC / "official-items.json",

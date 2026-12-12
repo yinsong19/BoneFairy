@@ -32,6 +32,7 @@ scripts/package_source.py
 src/catalog.js
 src/classify.js
 src/equipment.json
+src/item-thumbnails.js
 src/ledger-app.js
 src/ledger.css
 src/ledger.js

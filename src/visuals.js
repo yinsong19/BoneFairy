@@ -1,9 +1,11 @@
 'use strict';
-/** Presentation only: exact official art, consistent SVG icons, no recognition/ledger mutations. */
+/** Presentation only: exact local art or original thumbnails, with type icons as fallback. */
 const Visuals = (() => {
   const art = typeof ITEM_IMAGES !== 'undefined' ? ITEM_IMAGES : {};
   const dictionary =
     typeof Dictionary !== 'undefined' ? Dictionary : require('./catalog.js');
+  const thumbnails =
+    typeof ItemThumbnails !== 'undefined' ? ItemThumbnails : require('./item-thumbnails.js');
   // Original 24px outline pictograms, one weight and one coordinate grid.
   const paths = {
     person:
@@ -144,12 +146,16 @@ const Visuals = (() => {
       ? value
       : null;
   }
-  function media(name, type, { size = 'normal', lazy = true } = {}) {
+  function media(name, type, { size = 'normal', lazy = true, entry } = {}) {
     const host = document.createElement('span');
     host.className = 'item-media media-' + size;
     host.dataset.name = name || '';
-    host.dataset.imageState = 'fallback';
-    host.append(typeIcon(type));
+    const row = type === 'NPC' || !name ? null : (entry === undefined ? dictionary.lookup(name) : entry);
+    const thumbnail = row?.name === name ? thumbnails.render(row) : null;
+    const fallback = thumbnail ? 'illustrated' : 'fallback';
+    host.dataset.imageState = fallback;
+    host.title = thumbnail ? '自绘缩略图 · ' + name : '类型图标';
+    host.append(thumbnail || typeIcon(type));
     const image = imageFor(name);
     if (image) {
       const img = document.createElement('img');
@@ -163,13 +169,12 @@ const Visuals = (() => {
       };
       img.onerror = () => {
         img.remove();
-        host.dataset.imageState = 'fallback';
-        host.title = '图片暂不可用 · 类型图标';
+        host.dataset.imageState = fallback;
       };
       img.src = image.path;
       host.append(img);
       host.dataset.sourcePage = image.sourcePage;
-    } else host.title = '暂无官方配图 · 类型图标';
+    }
     return host;
   }
   function item(name, detail = '', type = '') {
@@ -189,7 +194,7 @@ const Visuals = (() => {
       sub.append(typeLabel(resolved, detail));
       text.append(sub);
     }
-    host.append(media(name, resolved), text);
+    host.append(media(name, resolved, { entry: row ?? null }), text);
     return host;
   }
   return { icon, typeIcon, typeLabel, media, item, imageFor, style };

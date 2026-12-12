@@ -1355,10 +1355,18 @@ const LedgerApp = (() => {
       pager = node('div', null, 'form-actions'),
       count = node('span', '', 'muted');
     let page = 0;
+    function dictionarySource(row) {
+      const label = row.userEdited ? '人工修改' : row.sourceKind === 'official' ? '网易官方' : '补充资料';
+      if (!/^https:\/\//.test(row.url || '')) return node('span', label);
+      const link = node('a', label);
+      link.href = row.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      return link;
+    }
     function refresh() {
-      const rows = (
-        kind.value === 'item' ? Dictionary.rows : Lexicon.npcRows()
-      ).filter(
+      const isItem = kind.value === 'item';
+      const rows = (isItem ? Dictionary.rows : Lexicon.npcRows()).filter(
         (row) =>
           row.name.includes(search.value.trim()) &&
           (kind.value === 'npc' ||
@@ -1366,36 +1374,19 @@ const LedgerApp = (() => {
             row.type === category.value),
       );
       page = Math.max(0, Math.min(page, Math.ceil(rows.length / 40) - 1));
-      listing.replaceChildren(
-        table(
-          ['图示', '名称', '类型', '等级', '来源', '操作'],
-          rows.slice(page * 40, (page + 1) * 40).map((row) => {
-            const source = node(
-              'span',
-              row.userEdited
-                ? '人工修改'
-                : row.sourceKind === 'official'
-                  ? '网易官方'
-                  : '补充资料',
-            );
-            if (/^https:\/\//.test(row.url || '')) {
-              const link = node('a', source.textContent);
-              link.href = row.url;
-              link.target = '_blank';
-              link.rel = 'noopener noreferrer';
-              source.replaceChildren(link);
-            }
-            return [
-              Visuals.media(row.name, row.type),
-              node('span', row.name, 'item-name'),
-              Visuals.typeLabel(row.type, row.type),
-              row.level ?? '—',
-              source,
-              button('编辑', () => editWord(row), 'quiet'),
-            ];
-          }),
-        ),
+      const results = table(
+        ['图示', '名称', '类型', '等级', ...(isItem ? [] : ['来源']), '操作'],
+        rows.slice(page * 40, (page + 1) * 40).map((row) => [
+          Visuals.media(row.name, row.type, { entry: row }),
+          node('span', row.name, 'item-name'),
+          Visuals.typeLabel(row.type, row.type),
+          row.level ?? '—',
+          ...(isItem ? [] : [dictionarySource(row)]),
+          button('编辑', () => editWord(row), 'quiet'),
+        ]),
       );
+      if (isItem) results.classList.add('dictionary-item-table');
+      listing.replaceChildren(results);
       count.textContent =
         rows.length +
         ' 条 · ' +
