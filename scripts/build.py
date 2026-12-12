@@ -5,6 +5,14 @@ import json
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
+ITEM_ORIGIN = "https://pub-26f87282acc6414b8c263f0ec2171831.r2.dev"
+
+
+def item_mirrors():
+    keys = json.loads((SRC / "item-keys.json").read_text(encoding="utf-8"))
+    return {name: f"{ITEM_ORIGIN}/{key}" for name, key in keys.items()}
+
+
 MODULES = (
     "tracker-font", "tracker-engine", "lexicon", "catalog", "classify", "ledger",
     "prices", "recognition", "window-capture", "item-thumbnails", "visuals", "ledger-app",
@@ -23,6 +31,7 @@ def build(output=ROOT / "index.html", *, hosted_manual=False, browser_ocr=False,
     if ocr_worker_url:
         constants.append(f"const OCR_WORKER_URL={json.dumps(ocr_worker_url)};")
         urls = json.loads((SRC / "item-urls.json").read_text(encoding="utf-8"))
+        constants.append(f"const ITEM_MIRRORS={json.dumps(item_mirrors(), ensure_ascii=False, separators=(',', ':'))};")
         constants.append(f"const ITEM_URLS={json.dumps(urls, ensure_ascii=False, separators=(',', ':'))};")
     for name, path in DATA.items():
         value = {} if name == "ITEM_IMAGES" and (hosted_manual or browser_ocr or not path.is_file()) else json.loads(path.read_text(encoding="utf-8"))
@@ -36,7 +45,7 @@ def build(output=ROOT / "index.html", *, hosted_manual=False, browser_ocr=False,
     if browser_ocr:
         policy = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
                   "style-src 'unsafe-inline'; img-src 'self' data: https://xyq.163.com "
-                  "https://nie.res.netease.com https://xyq.res.netease.com; connect-src 'self'; "
+                  f"https://nie.res.netease.com https://xyq.res.netease.com {ITEM_ORIGIN}; connect-src 'self'; "
                   "worker-src 'self'; base-uri 'none'; form-action 'none'")
         import html
         page = page.replace("<head>", '<head>\n    <meta http-equiv="Content-Security-Policy" content="' +

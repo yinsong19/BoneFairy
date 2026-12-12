@@ -33,6 +33,7 @@ src/catalog.js
 src/classify.js
 src/equipment.json
 src/item-thumbnails.js
+src/item-keys.json
 src/item-urls.json
 src/ledger-app.js
 src/ledger.css

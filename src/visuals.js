@@ -3,6 +3,7 @@
 const Visuals = (() => {
   const art = typeof ITEM_IMAGES !== 'undefined' ? ITEM_IMAGES : {};
   const urls = typeof ITEM_URLS !== 'undefined' ? ITEM_URLS : {};
+  const mirrors = typeof ITEM_MIRRORS !== 'undefined' ? ITEM_MIRRORS : {};
   const dictionary =
     typeof Dictionary !== 'undefined' ? Dictionary : require('./catalog.js');
   const thumbnails =
@@ -143,8 +144,12 @@ const Visuals = (() => {
     // Do not fuzzy-match illustration identity, even if recognition offers a candidate.
     const key = String(name || '').trim();
     const url = urls[key];
-    if (typeof url === 'string' && /^https:\/\/(?:xyq\.163\.com|(?:nie|xyq)\.res\.netease\.com)\//.test(url))
+    if (typeof url === 'string' && /^https:\/\/(?:xyq\.163\.com|(?:nie|xyq)\.res\.netease\.com)\//.test(url)) {
+      const mirror = mirrors[key];
+      if (typeof mirror === 'string' && /^https:\/\/pub-[a-f0-9]{32}\.r2\.dev\/items\/v1\/[a-f0-9]{32}\.(jpg|gif|png)$/.test(mirror))
+        return { path: mirror, backup: url };
       return { path: url };
+    }
     const value = art[key];
     return value &&
       /^assets\/items-v15\/[a-f0-9]{20}\.(png|jpg|gif|webp)$/.test(value.path)
@@ -174,9 +179,16 @@ const Visuals = (() => {
         host.dataset.imageState = 'loaded';
         host.title = name;
       };
+      let backup = image.backup;
       img.onerror = () => {
+        if (backup) {
+          img.src = backup;
+          backup = null;
+          return;
+        }
         img.remove();
         host.dataset.imageState = fallback;
+        host.title = thumbnail ? '自绘缩略图 · ' + name : '类型图标';
       };
       img.src = image.path;
       host.append(img);

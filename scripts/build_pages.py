@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import Request, urlopen
 
-from build import ROOT, build
+from build import ROOT, build, item_mirrors
 from download_model import SHA256 as MODEL_SHA
 from download_model import TARGET, URL as MODEL_MIRROR, digest, main as download_model
 
@@ -89,7 +89,7 @@ def stage(output, cache, model):
     image_urls = json.loads((ROOT / "src" / "item-urls.json").read_text(encoding="utf-8"))
     service = (ROOT / "src" / "ocr" / "cache-service-worker.js").read_text(encoding="utf-8")
     (output / "ocr-cache.js").write_text(
-        service.replace("/* @item-urls */", json.dumps(sorted(set(image_urls.values())))), encoding="utf-8"
+        service.replace("/* @item-urls */", json.dumps(sorted(set(image_urls.values()) | set(item_mirrors().values())))), encoding="utf-8"
     )
     worker_sha = digest(assets / "worker.js")
     build(output / "index.html", browser_ocr=True, ocr_worker_url=f"./ocr-v1/worker.js?v={worker_sha}")

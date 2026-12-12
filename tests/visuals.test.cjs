@@ -30,6 +30,19 @@ assert.equal(vm.runInContext("Visuals.imageFor('非法')", context), null);
 assert.equal(vm.runInContext("Visuals.imageFor('乌金鬼头镰').path", context),
   'https://xyq.163.com/images/introduce/daoju/0019.jpg');
 assert.equal(vm.runInContext("Visuals.imageFor('乌金鬼头')", context), null);
+const keys = require('../src/item-keys.json');
+const original = require('../src/item-urls.json');
+assert.deepEqual(Object.keys(keys).sort(), Object.keys(original).sort());
+for (const key of Object.values(keys)) assert.match(key, /^items\/v1\/[a-f0-9]{32}\.(jpg|png|gif)$/);
+const mirror = 'https://pub-26f87282acc6414b8c263f0ec2171831.r2.dev/' + keys['风月宝链'];
+const withMirror = vm.createContext({
+  Dictionary: {}, ItemThumbnails: thumbnails, ITEM_URLS: original,
+  ITEM_MIRRORS: { 风月宝链: mirror, 乌金鬼头镰: 'https://example.invalid/image' },
+});
+vm.runInContext(fs.readFileSync('src/visuals.js', 'utf8'), withMirror);
+assert.equal(vm.runInContext("Visuals.imageFor('风月宝链').path", withMirror), mirror);
+assert.equal(vm.runInContext("Visuals.imageFor('风月宝链').backup", withMirror), original['风月宝链']);
+assert.equal(vm.runInContext("Visuals.imageFor('乌金鬼头镰').path", withMirror), original['乌金鬼头镰']);
 for (const url of Object.values(require('../src/item-urls.json'))) {
   assert.match(url, /^https:\/\/(?:xyq\.163\.com|(?:nie|xyq)\.res\.netease\.com)\//);
 }
