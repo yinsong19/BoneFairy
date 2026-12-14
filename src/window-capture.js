@@ -188,6 +188,7 @@ function createWindowCapture({ onEntry, onStatus }) {
     const x = Math.max(0, Math.round(anchor.x));
     const width = Math.min(masks.w - x, Math.round(147 * anchor.s));
     const images = [];
+    const strips = [];
     grid.forEach((_, index) => {
       const y = Math.round(anchor.y + 14 * (index + 1) * anchor.s);
       const height = Math.min(
@@ -202,9 +203,12 @@ function createWindowCapture({ onEntry, onStatus }) {
         .getContext('2d')
         .drawImage(canvas, x, y, width, height, 0, 0, width, height);
       images.push(line.toDataURL('image/png').split(',')[1]);
+      if (browserOcr && strips.length < 8)
+        strips.push(...ColorOCR.extract(line, anchor.s).slice(0, 8 - strips.length));
     });
     if (!images.length) return null;
-    const missing = [...new Set(images.filter((image) => !cache.has(image)))];
+    const inputs = images.concat(strips.map((strip) => strip.image));
+    const missing = [...new Set(inputs.filter((image) => !cache.has(image)))];
     if (missing.length) {
       if (browserOcr && !worker) {
         onStatus({ state: 'live', message: '正在准备 OCR 模型…' });
@@ -220,7 +224,7 @@ function createWindowCapture({ onEntry, onStatus }) {
       if (generation !== epoch) return null;
       if (cache.size + missing.length > 128) {
         for (const key of cache.keys())
-          if (!images.includes(key)) cache.delete(key);
+          if (!inputs.includes(key)) cache.delete(key);
       }
       missing.forEach((image, index) => cache.set(image, data.lines[index]));
     }
@@ -242,6 +246,10 @@ function createWindowCapture({ onEntry, onStatus }) {
     return {
       mode: anchor.mode,
       text,
+      colors: strips.map(({ image, color, cells }) => {
+        const { text, confidence } = cache.get(image);
+        return { color, cells, text, confidence };
+      }),
       uncertain: lines.some((line) => !line.text || line.confidence < 0.85),
       at: new Date().toISOString(),
     };

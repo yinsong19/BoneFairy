@@ -31,6 +31,7 @@ scripts/download_model.py
 scripts/package_source.py
 src/catalog.js
 src/classify.js
+src/color-ocr.js
 src/equipment.json
 src/item-thumbnails.js
 src/item-keys.json

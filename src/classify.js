@@ -61,7 +61,7 @@ const Quest = (() => {
           })[t] || ''
     );
   }
-  function parse(raw, mode, uncertain = false, custom = {}) {
+  function parse(raw, mode, uncertain = false, custom = {}, colors = []) {
     const t = norm(raw),
       n = round(t, mode),
       reasons = [];
@@ -83,7 +83,11 @@ const Quest = (() => {
       },
     );
     if (/也可|也能|宝匣.{1,12}完成/.test(body)) reasons.push('替代说明未读全');
-    const owned = /\(已拥有\)|【已拥有】/.test(body);
+    // The green marker can wrap between 已拥 and 有 on a narrow panel.
+    const green = colors.filter((r) => r.color === 'green')
+      .map((r) => r.confidence >= 0.9 ? norm(r.text) : '□').join('');
+    const owned = /\(已拥有\)|【已拥有】/.test(body) ||
+      (!body.includes('未拥有') && /^[(【]?已拥有[)】]?$/.test(green));
     body = clean(body.replace(/[（(【](?:已拥有|未拥有)[）)】]/g, ''));
     const qual = body.match(
       /(?:品质|品阶)(?:不低于|至少|达到|≥|>=|为)?\d+(?:以上)?|\d+(?:品质|品)(?:以上)?/,
@@ -240,10 +244,40 @@ const Quest = (() => {
       addCandidates(lookupName, summon ? 'item' : targetScope, 'target', pool);
     if (npc && !lex.npc(npc))
       addCandidates(npc, 'npc', name ? 'npc' : 'target', d.rows);
+    // Never take a ring number or a price from a coloured span. Require
+    // agreement with the task slot, dictionary, and measured glyph width.
+    const highlighted = colors.filter((r) => r.color === 'red' && r.confidence >= 0.9)
+      .map((r) => ({ name: norm(r.text), cells: r.cells }))
+      .filter((r) => /^\p{Script=Han}{2,18}$/u.test(r.name) &&
+        Math.abs(r.cells - r.name.length) <= 0.38);
+    let colorConflict = false;
+    function corroborate(field, input, scope) {
+      if (!input || input.length < 2 || !highlighted.length) return;
+      const known = (s) => (scope !== 'npc' && d.lookup(s)) ||
+        (scope !== 'item' && lex.npc(s));
+      const hits = [...new Set(highlighted.map((r) => r.name).filter((s) =>
+        (s === input || lex.oneEdit(input, s)) && known(s)))];
+      if (!hits.length || hits.includes(input)) return;
+      if (known(input) || hits.length !== 1) {
+        colorConflict = true;
+        return;
+      }
+      const choices = candidates.filter((c) => c.field === field && c.compatible);
+      const selected = choices.filter((c) => c.name === hits[0]);
+      if (selected.length !== 1) {
+        if (choices.length) colorConflict = true;
+        return;
+      }
+      for (const c of choices) c.compatible = c === selected[0];
+      selected[0].reason += '，红字、字宽与字典一致';
+    }
+    if (!summon && name) corroborate('target', rawName, targetScope);
+    if (npc) corroborate(name ? 'npc' : 'target', rawNpc, 'npc');
+    if (colorConflict) reasons.push('红字与全文识别不一致，请核对');
     const targets = candidates.filter(
         (r) => r.field === 'target' && r.compatible,
       ),
-      recipients = candidates.filter((r) => r.field === 'npc');
+      recipients = candidates.filter((r) => r.field === 'npc' && r.compatible);
     function infer(field, input, value, why) {
       inferences.push({ field, input, value, reason: why });
     }
@@ -328,6 +362,7 @@ const Quest = (() => {
     if (typeConflict) reasons.push('物品与替代提示不一致，任务类型暂不预选');
     return {
       version: 3,
+      colorConflict,
       candidates,
       inferences,
       rawName,

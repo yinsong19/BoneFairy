@@ -14,7 +14,7 @@ def item_mirrors():
 
 
 MODULES = (
-    "tracker-font", "tracker-engine", "lexicon", "catalog", "classify", "ledger",
+    "tracker-font", "tracker-engine", "color-ocr", "lexicon", "catalog", "classify", "ledger",
     "prices", "recognition", "window-capture", "item-thumbnails", "visuals", "ledger-app",
 )
 DATA = {

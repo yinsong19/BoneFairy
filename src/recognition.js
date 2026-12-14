@@ -15,6 +15,7 @@ const Recognition = (() => {
       !parsed.n ||
       !quest.taskId(parsed) ||
       parsed.typeConflict ||
+      parsed.colorConflict ||
       parsed.reasons.includes('OCR 文字待核') ||
       parsed.reasons.includes('替代说明未读全')
     )
@@ -24,7 +25,7 @@ const Recognition = (() => {
       parsed.candidates.filter(
         (item) => item.field === 'target' && item.compatible,
       ).length > 1 ||
-      parsed.candidates.filter((item) => item.field === 'npc').length > 1
+      parsed.candidates.filter((item) => item.field === 'npc' && item.compatible).length > 1
     )
       return null;
     if (parsed.npc && !lexicon.npc(parsed.npc)) return null;
@@ -70,7 +71,7 @@ const Recognition = (() => {
       // Only the ring number is needed to skip posted or already locked rings.
       if (run.records[n] || prior?.recognition?.phase === 'locked')
         return { changed: false };
-      const parsed = quest.parse(entry.text, entry.mode, entry.uncertain);
+      const parsed = quest.parse(entry.text, entry.mode, entry.uncertain, {}, entry.colors);
       const match = qualification(parsed);
       const locked = !!match;
       const phase = locked
@@ -95,6 +96,7 @@ const Recognition = (() => {
         source: {
           kind: 'ocr',
           text: entry.text,
+          ...(entry.colors?.length ? { colors: entry.colors } : {}),
           at: entry.at,
           inferences: parsed.inferences,
           basis: parsed.basis,
