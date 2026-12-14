@@ -270,14 +270,15 @@ const LedgerApp = (() => {
     const run = currentRun();
     if (!run || run.status !== 'active') return;
     selectedRoles[mode] = run.roleId;
-    const count = Object.keys(run.records).length,
+    const totals = Ledger.summarize(run),
       pending = pendingDrafts(run).length;
     const message =
-      '结束本轮？已记录 ' +
-      count +
+      '结束本轮？本轮进度 ' +
+      totals.progressCount +
       '/' +
       Ledger.maxRings(run.mode) +
       ' 环' +
+      previousLabel(totals) +
       (pending ? '，另有 ' + pending + ' 条未核识别将移出待核列表' : '');
     if (!confirm(message)) return;
     changeRun(run.id, (value) =>
@@ -290,7 +291,140 @@ const LedgerApp = (() => {
   const pendingDrafts = (run) =>
     Object.values(run.drafts).filter((draft) => !run.records[draft.n]);
 
+  function roleLevel(run) {
+    return state.roles.find((role) => role.id === run.roleId)?.level ?? 175;
+  }
+
+  function editLevel(run) {
+    const { body, modal } = dialog('角色等级');
+    const input = field(body, roleName(run) || '角色', 'score-level', roleLevel(run),
+      { type: 'number', min: 1, max: 175, required: true });
+    body.append(button('保存', () => {
+      if (!input.reportValidity()) return;
+      const next = copy(state);
+      const role = next.roles.find((item) => item.id === run.roleId);
+      if (!role) throw Error('未找到本轮角色');
+      role.level = input.valueAsNumber;
+      persist(next);
+      closeDialog(modal);
+      renderSummary(currentRun());
+    }, 'primary'));
+  }
+
+  function calibrate(run) {
+    const reading = Ledger.petScore(run);
+    const { body, modal } = dialog('校准当前积分');
+    const options = { type: 'number', required: true };
+    const done = field(body, '已完成环数（当前第 46 环时填 45）', 'score-done',
+      reading?.done, { ...options, max: 100 });
+    const points = field(body, '任务积分', 'score-points', reading?.points,
+      { ...options, max: 999 });
+    function save(value) {
+      changeRun(run.id, (latest) => {
+        if (value) latest.scoreOverride = value;
+        else delete latest.scoreOverride;
+        return latest;
+      });
+      closeDialog(modal);
+      renderSummary(currentRun());
+    }
+    if (reading?.manual)
+      body.append(button('恢复识别值', () => save(null), 'quiet'));
+    body.append(button('保存', () => {
+      if (!done.reportValidity() || !points.reportValidity()) return;
+      save({ done: done.valueAsNumber, points: points.valueAsNumber });
+    }, 'primary'));
+  }
+
+  function showPrediction(run) {
+    const level = roleLevel(run);
+    const reading = Ledger.petScore(run);
+    const base = Ledger.predictScore(level, reading);
+    const { body } = dialog('百环积分与书铁预测');
+    const box = node('div', null, 'score-trial');
+    const result = node('strong');
+    const targets = node('div', null, 'table-wrap');
+    body.append(node('p', '角色 ' + level + ' 级 · ' + (reading
+      ? '已完成 ' + reading.done + ' 环 · 当前 ' + reading.points + ' 分'
+      : '等待读取积分，可手动校准'), 'muted'));
+    function draw(average) {
+      const { total, tier, targets: rows } = Ledger.predictScore(level, reading, average);
+      result.textContent = total == null ? '暂无预测' :
+        (base.remaining ? '预计百环 ' : '百环积分 ') + total + ' 分　预计书铁 ' + tier + ' 级';
+      const grid = table(['书铁等级', '所需总分', '还需积分', '剩余环均分'],
+        rows.map(({ grade, required, gap, pace }) => [
+          grade + ' 级' + (tier === grade ? ' · 预计' : ''),
+          required || '保底', reading ? gap : '—',
+          reading && pace != null ? pace.toFixed(2) : '—',
+        ]));
+      if (tier) grid.tBodies[0].rows[(tier - 80) / 10].className = 'score-hit';
+      targets.replaceChildren(grid);
+    }
+    if (reading && base.remaining) {
+      const caption = node('label');
+      const slider = node('input');
+      slider.type = 'range';
+      slider.min = 0;
+      slider.max = Math.max(5, Math.ceil(base.mean ?? 0));
+      slider.step = '0.01';
+      slider.id = caption.htmlFor = 'trial-pace';
+      function update(value) {
+        slider.value = value ?? 0;
+        caption.textContent = '剩余 ' + base.remaining + ' 环平均得分：' +
+          (value == null ? '拖动试算' : value.toFixed(2) + ' 分 / 环');
+        draw(value);
+      }
+      slider.oninput = () => update(slider.valueAsNumber);
+      box.append(caption, slider);
+      if (base.mean != null)
+        box.append(button('按当前均分重算', () => update(base.mean), 'quiet'));
+      update(base.mean);
+    } else draw();
+    box.append(result);
+    body.append(box, targets, node('small', '按旧版公式估算，试算不会修改本轮记录或实际奖励。', 'muted'));
+  }
+
+  function forecastMetrics(host, run) {
+    function add(label, value, note, control) {
+      const cell = node('div', null, 'metric forecast');
+      const title = node('span', label, 'metric-label');
+      if (control) title.append(control);
+      cell.append(title, node('strong', value), node('small', note));
+      host.append(cell);
+    }
+    if (run.mode === 'chain') {
+      const last = Math.max(0, ...Object.keys(run.records).map(Number),
+        ...Object.keys(run.previousRings ?? {}).map(Number));
+      ['制造指南书', '百炼精铁', '书或铁'].forEach((item, index) => {
+        const stage = (index + 1) * 100;
+        const logged = run.results.some((row) => Number(row.stage) === stage);
+        add(stage + ' 环 · 预计奖励', item, logged ? '已登记结果' :
+          last >= stage ? '待核对结果' : '距本阶段结束 ' + (stage - last) + ' 环');
+      });
+      return;
+    }
+    const reading = Ledger.petScore(run);
+    const { total, mean, tier, next } = Ledger.predictScore(roleLevel(run), reading);
+    const source = reading?.manual ? '手动校准 · 已完成 ' + reading.done + ' 环'
+      : reading ? '任务栏读取 · 第 ' + (reading.done + 1) + ' 环' : '等待读取或手动校准';
+    add('当前积分', reading ? reading.points + ' 分' : '—', source,
+      button('校准', () => calibrate(run), 'quiet'));
+    add('预计百环积分', total == null ? '—' : total + ' 分',
+      mean == null ? '等待首环完成' : '前 ' + reading.done + ' 环平均 ' + mean.toFixed(2) + ' 分');
+    add('预计书铁档位', tier ? tier + ' 级' : '—',
+      !tier ? '等待积分数据' : next ? '距 ' + next.grade + ' 级预计还差 ' +
+        (next.required - total) + ' 分' : '预计达到最高档',
+      button('查看预测 ›', () => showPrediction(run), 'quiet'));
+  }
+
   function renderSummary(run) {
+    const levelButton = $('role-level');
+    levelButton.hidden = !run;
+    if (run) {
+      levelButton.textContent = '角色 ' + roleLevel(run) + ' 级 ▾';
+      levelButton.onclick = action(() => editLevel(run));
+    }
+    const costs = node('div', null, 'cost-line');
     const host = $('summary');
     host.replaceChildren();
     host.hidden = !run;
@@ -298,8 +432,8 @@ const LedgerApp = (() => {
     const totals = Ledger.summarize(run);
     const entries = [
       [
-        '已记录',
-        totals.recordCount + ' / ' + totals.maxRings + ' 环',
+        totals.previousCount ? '本轮进度' + previousLabel(totals) : '已记录',
+        totals.progressCount + ' / ' + totals.maxRings + ' 环',
         pendingDrafts(run).length + ' 条待核',
       ],
       [
@@ -307,14 +441,14 @@ const LedgerApp = (() => {
         amount(totals.actualCost),
         totals.actualCostUnknown
           ? totals.actualCostUnknown + ' 项实付未填'
-          : '实付已填齐',
+          : totals.previousCount ? '不含补齐环' : '实付已填齐',
       ],
       [
         '参考合计 · 两',
         amount(totals.referenceCost),
         totals.referenceCostUnknown
           ? totals.referenceCostUnknown + ' 项参考未填'
-          : '参考已填齐',
+          : totals.previousCount ? '不含补齐环' : '参考已填齐',
       ],
       [
         '结果物品',
@@ -335,7 +469,7 @@ const LedgerApp = (() => {
       if (index === 0) {
         const progress = node('progress');
         progress.max = totals.maxRings;
-        progress.value = totals.recordCount;
+        progress.value = totals.progressCount;
         progress.setAttribute('aria-label', '本轮进度');
         metric.append(progress);
       }
@@ -344,8 +478,12 @@ const LedgerApp = (() => {
       else if (index === 3)
         metric.append(button('＋ 添加结果', () => editResult(run.id), 'quiet'));
       else metric.append(node('small', secondary));
-      host.append(metric);
+      if (index === 0) {
+        host.append(metric);
+        forecastMetrics(host, run);
+      } else costs.append(metric);
     }
+    host.append(costs);
   }
   function table(headers, rows) {
     const element = node('table'),
@@ -921,6 +1059,57 @@ const LedgerApp = (() => {
     panel.dataset.evidence = JSON.stringify(draft.variants || []);
   }
 
+  function previousLabel(totals) {
+    return totals.previousCount ? ' · 补齐 ' + totals.previousCount + ' 环' : '';
+  }
+
+  function fillPrevious(run) {
+    const { modal, body } = dialog('批量补齐');
+    const max = Ledger.maxRings(run.mode);
+    const numbers = [...Object.keys(run.drafts), ...Object.keys(run.records)].map(Number);
+    const suggested = Math.max(Ledger.petScore(run)?.done ?? 0,
+      numbers.length ? Math.min(...numbers) - 1 : 0);
+    const range = node('div', null, 'form-grid');
+    const options = { type: 'number', min: 1, max, required: true };
+    const first = field(range, '从第几环', 'fill-first', 1, options);
+    const last = field(range, '补到第几环（含）', 'fill-last', suggested || '', options);
+    const preview = node('p', null, 'fill-preview');
+    const actions = node('div', null, 'row-actions');
+    const fill = button('确认补齐', () => apply(false), 'primary');
+    const clear = button('撤销范围内补齐', () => apply(true), 'quiet');
+    actions.append(fill, clear);
+    body.append(range, preview, actions);
+    function update() {
+      const current = byId(run.id);
+      const a = first.valueAsNumber, b = last.valueAsNumber;
+      fill.disabled = clear.disabled = true;
+      if (!first.validity.valid || !last.validity.valid || a > b) {
+        preview.textContent = '请选择 1–' + max + ' 环内的有效范围。';
+        return;
+      }
+      let marked = 0, empty = 0;
+      for (let n = a; n <= b; n++) {
+        if (current.previousRings?.[n]) marked++;
+        else if (!current.records[n] && !current.drafts[n]) empty++;
+      }
+      fill.disabled = !empty;
+      clear.disabled = !marked;
+      preview.textContent = '可补齐 ' + empty + ' 环 · 已补齐 ' + marked +
+        ' 环 · 跳过记录或草稿 ' + (b - a + 1 - empty - marked) +
+        ' 环。只计进度，不计成本和积分。';
+    }
+    function apply(remove) {
+      update();
+      if ((remove ? clear : fill).disabled) return;
+      const a = first.valueAsNumber, b = last.valueAsNumber;
+      changeRun(run.id, (latest) => Ledger.markPrevious(latest, a, b, remove));
+      closeDialog(modal);
+      renderRun(true);
+    }
+    first.oninput = last.oninput = update;
+    update();
+  }
+
   /** Every ring is directly addressable; recognition never moves this selection. */
   function openOverview(runId) {
     const run = byId(runId);
@@ -952,7 +1141,9 @@ const LedgerApp = (() => {
     key.append(
       node('span', '已记录', 'key-recorded'),
       node('span', '识别待核', 'key-pending'),
+      node('span', '已补齐', 'key-previous'),
       node('span', '空白 · 未填写'),
+      button('批量补齐', () => fillPrevious(byId(runId)), 'secondary'),
     );
     const grid = node('div', null, 'ring-grid');
     grid.id = 'ring-grid';
@@ -988,23 +1179,25 @@ const LedgerApp = (() => {
         nav.append(tab);
       }
     }
+    const totals = Ledger.summarize(run);
     $('ring-title').textContent =
-      Object.keys(run.records).length +
+      totals.progressCount +
       '/' +
       Ledger.maxRings(run.mode) +
-      ' 环已记录 · ' +
+      ' 环' + previousLabel(totals) + ' · ' +
       pendingDrafts(run).length +
       ' 条待核';
     grid.replaceChildren();
     for (let n = segment * 100 + 1; n <= (segment + 1) * 100; n++) {
       const record = run.records[n],
         draft = run.drafts[n];
+      const previous = run.previousRings?.[n];
       const name = record
         ? record.item || typeName(run, record.typeId)
         : draft
           ? (draft.editItem ?? draft.item) ||
             typeName(run, draft.editTypeId ?? draft.typeId)
-          : '未填写';
+          : previous ? '未录明细' : '未填写';
       const status = record
         ? record.actualCost == null
           ? '待补实付'
@@ -1015,7 +1208,7 @@ const LedgerApp = (() => {
             : draft.recognition?.phase === 'exhausted'
               ? '待核'
               : '识别中'
-          : '';
+          : previous ? '已补齐' : '';
       const cell = button(
         '',
         () => {
@@ -1032,7 +1225,7 @@ const LedgerApp = (() => {
           ? draft.recognition?.phase === 'locked'
             ? 'locked'
             : 'pending'
-          : 'empty';
+          : previous ? 'previous' : 'empty';
       cell.classList.toggle('selected', selectedRings[run.id] === n);
       cell.setAttribute(
         'aria-label',
@@ -1154,7 +1347,7 @@ const LedgerApp = (() => {
       head.append(
         node(
           'h3',
-          roleName(archived) + ' · 已记录 ' + totals.recordCount + ' 环',
+          roleName(archived) + ' · 进度 ' + totals.progressCount + ' 环' + previousLabel(totals),
         ),
         costs,
       );
@@ -1200,13 +1393,13 @@ const LedgerApp = (() => {
       .map(({ run, totals }) => [
         date(run.endedAt ?? run.startedAt),
         modeName(run.mode) + ' · ' + roleName(run),
-        totals.recordCount + ' / ' + totals.maxRings,
+        totals.progressCount + ' / ' + totals.maxRings + previousLabel(totals),
         amount(totals.actualCost),
         node(
           'span',
           totals.actualCostUnknown
             ? totals.actualCostUnknown + ' 项未填'
-            : '已填齐',
+            : totals.previousCount ? '不含补齐环' : '已填齐',
           totals.actualCostUnknown ? 'missing' : 'source-auto',
         ),
         amount(totals.referenceCost),

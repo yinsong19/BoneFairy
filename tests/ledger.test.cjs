@@ -374,4 +374,63 @@ test('only the selected completed run is removed, without mutating the saved sta
   );
   assert.equal(JSON.stringify(state), before);
 });
+test('score uses OCR progress, not receipts; manual corrections survive same ring', () => {
+  let run = Ledger.createRun('pet');
+  const observe = (n, text) => {
+    run = Ledger.upsertDraft(run, { n, source: { kind: 'ocr', text } });
+  };
+  assert.equal(Ledger.petScore(run), null);
+  observe(46, '当前第46环，任务积分 ９５ 分。');
+  assert.deepEqual(Ledger.petScore(run), { done: 45, points: 95 });
+  run.scoreOverride = { done: 45, points: 96 };
+  observe(46, '任务积分95分');
+  observe(47, '品质78 任务积分□分');
+  assert.equal(Ledger.petScore(run).points, 96);
+  observe(48, '任务积分：100分');
+  observe(39, '任务积分80分');
+  assert.equal(Ledger.petScore(run).points, 100);
+  delete run.scoreReading;
+  assert.equal(Ledger.petScore(run).points, 100);
+  assert.equal(Ledger.petScore({ ...run, mode: 'chain' }), null);
+});
+
+test('projection handles thresholds, empty and completed runs without changing actuals', () => {
+  const score = { done: 45, points: 95 };
+  const forecast = Ledger.predictScore(175, score);
+  assert.equal(forecast.total, 211);
+  assert.equal(forecast.tier, 130);
+  assert.deepEqual(forecast.next, { grade: 140, required: 212, gap: 117, pace: 2.13 });
+  assert.equal(Ledger.predictScore(175, score, 2.13).tier, 140);
+  assert.equal(Ledger.predictScore(175, { done: 0, points: 0 }).total, null);
+  assert.equal(Ledger.predictScore(175, { done: 100, points: 222 }).tier, 150);
+  assert.equal(Ledger.predictScore(150, score).tier, 130);
+  assert.equal(Ledger.predictScore(100, score).tier, 110);
+  assert.deepEqual(score, { done: 45, points: 95 });
+});
+test('previous rings count only toward progress, skip evidence and support undo', () => {
+  let pet = Ledger.createRun('pet');
+  pet = Ledger.upsertRecord(pet, { n: 2, typeId: 'flower', actualCost: 125 });
+  pet = Ledger.upsertDraft(pet, { n: 3, item: '玫瑰' });
+  const before = Ledger.summarize(pet);
+  const filled = Ledger.markPrevious(pet, 1, 45);
+  assert.equal(pet.previousRings, undefined);
+  assert.equal(filled.previousRings[2], undefined);
+  assert.equal(filled.previousRings[3], undefined);
+  assert.deepEqual(Ledger.summarize(filled), { ...before, previousCount: 43, progressCount: 44 });
+  assert.equal(Ledger.petScore(filled), null);
+  const again = Ledger.markPrevious(filled, 1, 45);
+  const edited = Ledger.upsertRecord(again, { n: 1, typeId: 'flower', actualCost: 200 });
+  assert.equal(Ledger.summarize(edited).progressCount, 44);
+  const undone = Ledger.markPrevious(edited, 1, 45, true);
+  assert.equal(Ledger.summarize(undone).actualCost, 325);
+  assert.equal(Ledger.summarize(undone).progressCount, 2);
+  assert.equal(undone.drafts[3].item, '玫瑰');
+  assert.throws(() => Ledger.markPrevious(pet, 1, 101));
+  assert.throws(() => Ledger.markPrevious(pet, 3, 1));
+  assert.throws(() => Ledger.markPrevious(pet, 0, 1));
+  const chain = Ledger.markPrevious(Ledger.createRun('chain'), 1, 250);
+  assert.equal(Ledger.summarize(chain).progressCount, 250);
+  assert.equal(Ledger.upsertDraft(chain, { n: 200 }).previousRings[200], undefined);
+  assert.throws(() => Ledger.markPrevious(Ledger.finishRun(chain), 1, 10));
+});
 console.log(`${cases} ledger cases passed`);

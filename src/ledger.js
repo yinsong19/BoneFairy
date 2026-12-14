@@ -156,6 +156,22 @@ const Ledger = (() => {
     return next;
   }
   /** Patch fields intentionally; omitted values preserve existing fields. */
+  // Progress-only markers are not transactions or evidence of a score.
+  function markPrevious(run, first, last, clear = false, now = Date.now()) {
+    requireActive(run);
+    ringNumber(run, first);
+    ringNumber(run, last);
+    if (last < first) throw Error('结束环号不能小于起始环号');
+    const next = clone(run);
+    next.previousRings ??= {};
+    for (let n = first; n <= last; n++) {
+      if (clear) delete next.previousRings[n];
+      else if (!next.records[n] && !next.drafts[n]) next.previousRings[n] = true;
+    }
+    next.updatedAt = time(now, run.updatedAt);
+    return next;
+  }
+
   function upsertRecord(run, input, now) {
     const n = ringNumber(run, input.n);
     const previous = run.records[n];
@@ -182,6 +198,7 @@ const Ledger = (() => {
       updatedAt,
     };
     const next = clone(run);
+    if (next.previousRings) delete next.previousRings[n];
     next.records[n] = record;
     next.updatedAt = updatedAt;
     return next;
@@ -247,11 +264,65 @@ const Ledger = (() => {
     next.updatedAt = time(now, run.updatedAt);
     return next;
   }
+  // The tracker reports the score BEFORE completing the visible ring.
+  // Never infer completed rounds from the number of posted receipts.
+  function scoreReading(n, text) {
+    const match = /任务积分[:：]?(\d{1,3})分/.exec(
+      String(text ?? '').normalize('NFKC').replace(/\s/g, ''),
+    );
+    if (!match || n < 1 || n > 100 || !Number.isInteger(n)) return null;
+    return { done: n - 1, points: Number(match[1]) };
+  }
+
+  function petScore(run) {
+    if (run.mode !== 'pet') return null;
+    let reading = run.scoreReading ?? null;
+    // Also support existing ledgers without a stored snapshot.
+    for (const row of [...Object.values(run.drafts), ...Object.values(run.records)]) {
+      if (reading && row.n <= reading.done + 1) continue;
+      const value = scoreReading(row.n, row.source?.text);
+      if (value) reading = value;
+    }
+    const manual = run.scoreOverride;
+    if (manual && (!reading || manual.done >= reading.done))
+      return { ...manual, manual: true };
+    return reading;
+  }
+
+  function predictScore(level, reading, average) {
+    const done = reading?.done ?? 0;
+    const points = reading?.points ?? 0;
+    const remaining = 100 - done;
+    const mean = done ? points / done : null;
+    const pace = average ?? mean;
+    const total = pace == null ? null : Math.round(points + remaining * pace);
+    const offset = 130 - Math.floor(level / 3);
+    const tier = total == null ? null :
+      Math.max(80, Math.min(150, Math.floor((total - offset) / 10) * 10));
+    const targets = [];
+    for (let grade = 80; grade <= 150; grade += 10) {
+      const required = grade === 80 ? 0 : grade + offset;
+      const gap = Math.max(0, required - points);
+      targets.push({
+        grade, required, gap,
+        pace: remaining ? Math.ceil(gap * 100 / remaining) / 100 : null,
+      });
+    }
+    const next = targets.find((target) => tier != null && target.grade > tier);
+    return { total, mean, tier, remaining, targets, next };
+  }
+
   function upsertDraft(run, input, now) {
     requireActive(run);
     const n = ringNumber(run, input.n);
     const next = clone(run),
       old = next.drafts[n];
+    if (run.mode === 'pet' && input.source?.kind === 'ocr') {
+      const reading = scoreReading(n, input.source.text);
+      if (reading && reading.done >= (run.scoreReading?.done ?? 0))
+        next.scoreReading = reading;
+    }
+    if (next.previousRings) delete next.previousRings[n];
     next.drafts[n] = {
       ...clone(input),
       n,
@@ -308,6 +379,7 @@ const Ledger = (() => {
     return { total, unknown };
   }
   function summarize(run) {
+    const previousCount = Object.keys(run.previousRings ?? {}).length;
     const records = Object.values(run.records),
       results = run.results;
     const actualCost = sumField(records, 'actualCost'),
@@ -316,6 +388,8 @@ const Ledger = (() => {
       referenceIncome = sumField(results, 'referenceIncome');
     return {
       recordCount: records.length,
+      previousCount,
+      progressCount: records.length + previousCount,
       maxRings: maxRings(run.mode),
       draftCount: Object.keys(run.drafts).length,
       resultCount: results.length,
@@ -693,10 +767,13 @@ const Ledger = (() => {
     createRun,
     getActiveRun,
     startRun,
+    markPrevious,
     upsertRecord,
     removeRecord,
     upsertResult,
     removeResult,
+    petScore,
+    predictScore,
     upsertDraft,
     removeDraft,
     finishRun,

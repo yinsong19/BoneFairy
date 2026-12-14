@@ -1405,3 +1405,56 @@ dialog.modal.wide {
     scroll-behavior: auto !important;
   }
 }
+
+/* Progress and projections share the top row; money stays visually separate. */
+#summary.summary-strip {
+  grid-template-columns: 1fr 1fr 1fr 1.25fr;
+  padding-bottom: 0;
+  overflow: hidden;
+  background: linear-gradient(105deg, #def1e9, #f7fbf9 62%, #fff6e2);
+}
+#role-level, .forecast strong, .score-trial strong { color: var(--accent); }
+.forecast:nth-child(4) :is(strong, small) { color: var(--warning); }
+.forecast .metric-label { width: 100%; flex-wrap: wrap; }
+.forecast button { margin-left: auto; }
+.cost-line {
+  grid-column: 1 / -1;
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cost-line .metric {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  border: 0;
+  gap: 10px;
+}
+.cost-line .metric:last-child { margin-left: auto; }
+.cost-line .metric strong { font-size: 16px; }
+.score-trial {
+  margin: 16px 0;
+  padding: 16px;
+  background: #eef7f2;
+  border-radius: 12px;
+}
+.score-trial input { width: 100%; accent-color: var(--accent); padding: 0; }
+.score-trial strong { display: block; font-size: 17px; }
+.score-trial + .table-wrap :is(th, td) { padding: 8px; white-space: nowrap; }
+.score-hit td { color: var(--accent); background: #e4f4ec; font-weight: bold; }
+.modal-body:has(#score-level, #score-points) .field { margin-bottom: 16px; }
+@media (max-width: 960px) {
+  #summary.summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .cost-line .metric:last-child { margin-left: 0; }
+  .cost-line .metric { padding: 3px 12px; }
+  .metric.forecast:nth-child(3) { border-left: none; }
+}
+.ring-key button { margin-left: auto; min-height: 32px; padding: 4px 12px; }
+.key-previous, .ring-cell[data-state='previous'] { color: #435d81; }
+.ring-cell[data-state='previous'] { background: #eef3fa; border-color: #cad7e8; }
+.fill-preview { margin: 16px 0; color: var(--text2); }

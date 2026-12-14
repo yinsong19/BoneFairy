@@ -8,7 +8,7 @@ new vm.Script(scripts[0][1]);
 for (const label of [
   '控分',
   '时薪',
-  '奖励预测',
+
   '修炼经验',
   '壁纸',
   'ROI',
@@ -19,6 +19,7 @@ for (const id of [
   'share',
   'stop',
   'summary',
+  'role-level',
   'entry-panel',
   'records-table',
   'results-table',

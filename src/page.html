@@ -72,6 +72,7 @@
               ><button data-mode="chain">任务链</button>
             </nav>
             <span id="run-caption" class="muted"></span>
+            <button id="role-level" class="quiet" hidden></button>
             <select id="run-select" aria-label="进行中轮次" hidden></select>
             <div class="capture-controls">
               <span id="capture-status" class="capture-status" role="status"
@@ -86,7 +87,7 @@
           <section
             id="summary"
             class="summary-strip"
-            aria-label="本轮成本"
+            aria-label="本轮进度、预测和成本"
           ></section>
           <div id="start-empty" class="sheet empty-state" hidden>
             开始一轮后，可共享游戏窗口或手动补录
