@@ -1,5 +1,5 @@
 'use strict';
-/** Role/mode reference price settings. Actual payments and posted records never change here. */
+/** Global reference price settings. Actual payments and posted records never change here. */
 const Prices = (() => {
   const ledger =
     typeof Ledger !== 'undefined' ? Ledger : require('./ledger.js');
@@ -8,40 +8,72 @@ const Prices = (() => {
   const valid = (value) =>
     value === null || (Number.isSafeInteger(value) && value >= 0);
 
-  function get(state, mode, typeId, roleId = state.activeRoleId) {
-    const row = state.referencePrices?.find(
-      (row) => row.roleId === roleId && row.mode === mode,
-    );
-    const oldId = ledger.legacyEquipmentId(typeId);
-    if (row && owns(row.values, typeId)) return row.values[typeId];
-    if (row && oldId && owns(row.values, oldId)) return row.values[oldId];
-    return ledger.defaultReference(mode, typeId);
+  // Ledger IDs and historical records remain mode-specific. Only prices share keys.
+  const catalog =
+    typeof Dictionary !== 'undefined' ? Dictionary : require('./catalog.js');
+  function key(typeId, item) {
+    if (typeId === 'food_drug' && item) {
+      const type = catalog.lookup(item)?.type;
+      if (type === '烹饪') return 'food';
+      if (type === '三级药') return 'drug';
+    }
+    return (typeId || '').replace(/_3$/, '');
+  }
+  const types = [];
+  for (const mode of ['pet', 'chain']) {
+    for (const type of ledger.types(mode)) {
+      const id = key(type.id);
+      let row = types.find((entry) => entry.id === id);
+      if (!row) {
+        const name = id === 'food_drug' ? '烹饪/三药（未细分）' : type.name;
+        row = { id, name, icon: type.id, modes: [] };
+        types.push(row);
+      }
+      row.modes.push(mode);
+    }
+  }
+  for (const row of types)
+    if (['food', 'drug'].includes(row.id)) row.modes.unshift('pet');
+
+  const order = [
+    'weapon60',
+    'armor60',
+    'weapon70',
+    'armor70',
+    'weapon80',
+    'armor80',
+    'food',
+    'drug',
+    'food_drug',
+  ];
+  const rank = (row) =>
+    order.includes(row.id) ? order.indexOf(row.id) : order.length;
+  types.sort((a, b) => rank(a) - rank(b));
+  function get(state, typeId, item) {
+    const value = state.globalPrices?.[key(typeId, item)];
+    return valid(value) ? value : null;
   }
 
-  /** One-time read-only import; never delete legacy settings or re-import over a saved edit. */
-  function initialize(state, storage) {
-    if (Array.isArray(state.referencePrices)) return state;
-    const next = clone(state);
-    next.referencePrices = [];
-    for (const role of state.roles)
-      for (const mode of ['pet', 'chain']) {
-        const key =
-          (mode === 'pet' ? 'mhxy_prices_' : 'mhxy3_prices_') + role.id;
-        let old;
-        try {
-          old = JSON.parse(storage.getItem(key) || '{}');
-        } catch {
-          old = {};
-        }
-        const values = {};
-        for (const type of ledger.legacyTypes(mode)) {
-          const value = old && owns(old, type.id) ? old[type.id] : undefined;
-          // Missing/invalid legacy values use defaults; explicit zero/null remain meaningful.
-          if (valid(value)) values[type.id] = value;
-        }
-        next.referencePrices.push({ roleId: role.id, mode, values });
+  function reprice(next) {
+    for (const run of next.runs) {
+      if (run.status !== 'active') continue;
+      for (const draft of Object.values(run.drafts)) {
+        if (run.records[draft.n] || owns(draft, 'editReferenceCost')) continue;
+        draft.referenceCost = get(
+          next,
+          draft.editTypeId ?? draft.typeId,
+          draft.editItem ?? draft.item,
+        );
       }
+    }
     return next;
+  }
+  // Never import old per-role settings. Keep those fields intact for rollback.
+  function initialize(state) {
+    if (owns(state, 'globalPrices')) return state;
+    const next = clone(state);
+    next.globalPrices = {};
+    return reprice(next);
   }
 
   /** Reclassify exact, unedited legacy OCR drafts only; never change posted records. */
@@ -71,57 +103,20 @@ const Prices = (() => {
         target.typeId =
           (item.type === '武器' ? 'weapon' : 'armor') + old[1] + (old[2] || '');
         if (!owns(draft, 'editReferenceCost'))
-          target.referenceCost = get(
-            state,
-            run.mode,
-            target.typeId,
-            run.roleId,
-          );
+          target.referenceCost = get(state, target.typeId);
       }
     }
     return next;
   }
-  function save(state, mode, roleId, values, now = Date.now()) {
-    const types = ledger.types(mode);
-    if (!state.roles.some((role) => role.id === roleId))
-      throw Error('价格所属角色不存在');
+  function save(state, values) {
     for (const [id, value] of Object.entries(values)) {
       if (!types.some((type) => type.id === id) || !valid(value))
         throw Error('参考价格必须为非负整数两，未知请留空');
     }
     const next = clone(state);
-    next.referencePrices ??= [];
-    const index = next.referencePrices.findIndex(
-      (row) => row.roleId === roleId && row.mode === mode,
-    );
-    // Retain the old combined value for unclassified historical drafts.
-    const oldValues = next.referencePrices[index]?.values || {};
-    const legacy = Object.fromEntries(
-      Object.entries(oldValues).filter(([id]) =>
-        /^equip(60|70|80)(?:_3)?$/.test(id),
-      ),
-    );
-    const setting = { roleId, mode, values: { ...legacy, ...clone(values) } };
-    if (index < 0) next.referencePrices.push(setting);
-    else next.referencePrices[index] = setting;
-    // Explicit settings edits may reprice unposted drafts, including locked content.
-    // Locks protect recognized content, not the separately editable reference valuation.
-    for (const run of next.runs) {
-      if (run.mode !== mode || run.roleId !== roleId || run.status !== 'active')
-        continue;
-      for (const draft of Object.values(run.drafts)) {
-        if (run.records[draft.n] || owns(draft, 'editReferenceCost')) continue;
-        draft.referenceCost = get(
-          next,
-          mode,
-          draft.editTypeId ?? draft.typeId,
-          roleId,
-        );
-        run.updatedAt = now;
-      }
-    }
-    return next;
+    next.globalPrices = { ...next.globalPrices, ...values };
+    return reprice(next);
   }
-  return { get, initialize, save, splitDrafts };
+  return { get, initialize, save, splitDrafts, types, key };
 })();
 if (typeof module !== 'undefined') module.exports = Prices;

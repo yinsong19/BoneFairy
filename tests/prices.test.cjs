@@ -8,36 +8,42 @@ function test(name, fn) {
   console.log('PASS', name);
   passed++;
 }
-const storage = (values) => ({ getItem: (k) => values[k] ?? null });
-test('read-only legacy import per role/mode preserves zero/null and defaults invalid values', () => {
+test('first launch ignores all legacy prices without destroying them', () => {
   const state = L.emptyState();
-  state.roles.push({ id: 'second', name: 'B' });
-  const raw = {
-    mhxy_prices_default: JSON.stringify({
-      equip60: 0,
-      flower: null,
-      instrument: -1,
-      equip80: '123',
-    }),
-    mhxy3_prices_default: JSON.stringify({ equip60_3: 456 }),
-    mhxy_prices_second: JSON.stringify({ equip60: 789 }),
-  };
-  const old = JSON.stringify(raw),
-    s = P.initialize(state, storage(raw));
-  assert.equal(P.get(s, 'pet', 'weapon60'), 0);
-  assert.equal(P.get(s, 'pet', 'armor60'), 0);
-  assert.equal(P.get(s, 'pet', 'flower'), null);
-  assert.equal(P.get(s, 'pet', 'instrument'), 80000);
-  assert.equal(P.get(s, 'pet', 'equip80'), 450000);
-  assert.equal(P.get(s, 'chain', 'weapon60_3'), 456);
-  assert.equal(P.get(s, 'chain', 'armor60_3'), 456);
-  assert.equal(P.get(s, 'pet', 'equip60', 'second'), 789);
-  assert.equal(JSON.stringify(raw), old);
-  assert.equal(state.referencePrices, undefined);
-  assert.equal(P.initialize(s, storage({})), s);
+  state.referencePrices = [
+    { roleId: 'default', mode: 'pet', values: { weapon60: 123 } },
+  ];
+  const s = P.initialize(state);
+  assert.deepEqual(s.referencePrices, state.referencePrices);
+  assert.equal(state.globalPrices, undefined);
+  for (const mode of ['pet', 'chain'])
+    for (const t of L.types(mode)) assert.equal(P.get(s, t.id), null);
+  assert.equal(P.initialize(s), s);
 });
-test('saving prices is immutable; existing records, human values, other roles/modes and history stay unchanged', () => {
-  let s = P.initialize(L.emptyState(), storage({}));
+test('one price per type across roles and modes; blank and zero survive reload', () => {
+  const state = P.save(P.initialize(L.emptyState()), {
+    weapon60: 0,
+    armor60: null,
+    flower: 123,
+    instrument: 321,
+    food: 40,
+    drug: 60,
+    food_drug: 99,
+  });
+  const s = P.initialize(JSON.parse(JSON.stringify(state)));
+  for (const type of ['weapon60', 'weapon60_3'])
+    assert.equal(P.get(s, type), 0);
+  assert.equal(P.get(s, 'armor60_3'), null);
+  assert.equal(P.get(s, 'flower_3'), 123);
+  assert.equal(P.get(s, 'instrument_3'), 321);
+  assert.equal(P.get(s, 'food_drug', '金香玉'), 60);
+  assert.equal(P.get(s, 'food_drug', '蛇胆酒'), 40);
+  assert.equal(P.get(s, 'food_drug'), 99);
+  assert.equal(P.get(s, 'drug_3'), 60);
+  assert.equal(P.get(s, 'food_3'), 40);
+});
+test('saving prices is immutable; existing records, human values, and history stay unchanged', () => {
+  let s = P.initialize(L.emptyState());
   s.roles.push({ id: 'second', name: 'B' });
   let run = L.createRun('pet', { id: 'p' });
   run = L.upsertRecord(run, {
@@ -72,7 +78,7 @@ test('saving prices is immutable; existing records, human values, other roles/mo
     { ...JSON.parse(JSON.stringify(run)), id: 'other', roleId: 'second' },
   ];
   const old = JSON.stringify(s),
-    next = P.save(s, 'pet', 'default', { weapon60: 555, flower: null }, 5000);
+    next = P.save(s, { weapon60: 555, flower: null });
   assert.equal(JSON.stringify(s), old);
   assert.deepEqual(next.runs[0].records, run.records);
   assert.equal(next.runs[0].drafts[1].referenceCost, 11);
@@ -83,10 +89,11 @@ test('saving prices is immutable; existing records, human values, other roles/mo
   assert.equal(next.runs[0].drafts[3].referenceCost, 11);
   assert.equal(next.runs[0].drafts[4].referenceCost, null);
   assert.equal(next.runs[0].drafts[4].editActualCost, 123);
-  assert.deepEqual(next.runs.slice(1), s.runs.slice(1));
+  assert.deepEqual(next.runs.slice(1, 3), s.runs.slice(1, 3));
+  assert.equal(next.runs[3].drafts[2].referenceCost, 555);
 });
 test('invalid price inputs do not persist', () => {
-  const s = P.initialize(L.emptyState(), storage({}));
+  const s = P.initialize(L.emptyState());
   for (const values of [
     { weapon60: -1 },
     { weapon60: 1.5 },
@@ -96,19 +103,16 @@ test('invalid price inputs do not persist', () => {
     { weapon60: Number.MAX_SAFE_INTEGER + 1 },
     { bogus: 0 },
   ])
-    assert.throws(() => P.save(s, 'pet', 'default', values));
-  assert.throws(() => P.save(s, 'pet', 'absent', {}));
+    assert.throws(() => P.save(s, values));
 });
 test('recognized type uses configured prices, manual type remains authoritative, actual never inferred', () => {
-  let state = P.save(
-    P.initialize(L.emptyState(), storage({})),
-    'pet',
-    'default',
-    { weapon60: 333, flower: 444 },
-  );
+  let state = P.save(P.initialize(L.emptyState()), {
+    weapon60: 333,
+    flower: 444,
+  });
   let run = L.createRun('pet', { id: 'p' });
   const tracker = R.createTracker({
-    referenceFor: (r, t) => P.get(state, r.mode, t, r.roleId),
+    referenceFor: (r, t) => P.get(state, t),
   });
   let result = tracker.observe(
     run,
@@ -130,31 +134,6 @@ test('recognized type uses configured prices, manual type remains authoritative,
   );
   assert.equal(result.draft.referenceCost, 444);
   assert.equal(result.draft.actualCost, null);
-});
-test('malformed legacy source is not altered and does not crash', () => {
-  const s = P.initialize(
-    L.emptyState(),
-    storage({ mhxy_prices_default: '{bad' }),
-  );
-  assert.equal(P.get(s, 'pet', 'weapon60'), 180000);
-});
-test('split values override old combined defaults independently, including explicit zero and blank', () => {
-  const old = {
-    ...L.emptyState(),
-    referencePrices: [
-      {
-        roleId: 'default',
-        mode: 'pet',
-        values: { equip60: 123, equip70: null, equip80: 0 },
-      },
-    ],
-  };
-  const updated = P.save(old, 'pet', 'default', { weapon60: 0, armor60: null });
-  assert.equal(P.get(updated, 'pet', 'weapon60'), 0);
-  assert.equal(P.get(updated, 'pet', 'armor60'), null);
-  assert.equal(P.get(updated, 'pet', 'weapon70'), null);
-  assert.equal(P.get(updated, 'pet', 'armor80'), 0);
-  assert.equal(P.get(old, 'pet', 'weapon60'), 123);
 });
 test('split open drafts safely without rewriting posted records or manual overrides', () => {
   let state = L.emptyState(),

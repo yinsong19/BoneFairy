@@ -3,7 +3,8 @@
 const LedgerApp = (() => {
   const hostedManual = typeof HOSTED_MANUAL !== 'undefined' && HOSTED_MANUAL;
   // getRandomValues is available on HTTP, unlike randomUUID.
-  const newId = () => crypto.randomUUID?.() ??
+  const newId = () =>
+    crypto.randomUUID?.() ??
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
       byte.toString(16).padStart(2, '0'),
     ).join('');
@@ -78,7 +79,7 @@ const LedgerApp = (() => {
     );
   }
   function currentRun() {
-    return view === 'history' ? byId(historyId) : activeRun(mode);
+    return activeRun(mode);
   }
   function roleName(run) {
     return state.roles.find((role) => role.id === run.roleId)?.name || '';
@@ -124,10 +125,15 @@ const LedgerApp = (() => {
       fields.push(line);
     }
     add('原文', entry.text);
-    for (const [color, label] of [['red', '红字'], ['green', '绿字']]) {
+    for (const [color, label] of [
+      ['red', '红字'],
+      ['green', '绿字'],
+    ]) {
       const spans = (entry.colors || []).filter((part) => part.color === color);
       const values = spans.map(({ text, confidence }) => {
-        const percent = Number.isFinite(confidence) ? (confidence * 100).toFixed(1) + '%' : '—';
+        const percent = Number.isFinite(confidence)
+          ? (confidence * 100).toFixed(1) + '%'
+          : '—';
         return (text.trim() || '未读出') + ' ' + percent;
       });
       add(label, values.join('　·　') || '未检测到', 'log-' + color);
@@ -136,23 +142,43 @@ const LedgerApp = (() => {
     if (!parsed) {
       add('字典', '环号未确认，未填表');
     } else {
-      heading = modeName(entry.mode) + ' · 第' + parsed.n + '环 · ' + recognitionLabel(draft);
+      heading =
+        modeName(entry.mode) +
+        ' · 第' +
+        parsed.n +
+        '环 · ' +
+        recognitionLabel(draft);
       const match = draft.recognition.match;
-      const status = match === 'exact' ? '精确匹配' : match === 'inferred' ? '推测匹配' : '待核';
-      const result = [status, parsed.name, parsed.npc && 'NPC：' + parsed.npc,
-        parsed.type !== '待核' && Quest.label(parsed)].filter(Boolean);
+      const status =
+        match === 'exact'
+          ? '精确匹配'
+          : match === 'inferred'
+            ? '推测匹配'
+            : '待核';
+      const result = [
+        status,
+        parsed.name,
+        parsed.npc && 'NPC：' + parsed.npc,
+        parsed.type !== '待核' && Quest.label(parsed),
+      ].filter(Boolean);
       add('字典', result.join(' · '));
-      const corrections = parsed.inferences.filter((i) => i.field !== 'type')
+      const corrections = parsed.inferences
+        .filter((i) => i.field !== 'type')
         .map((i) => i.input + ' → ' + i.value + '（' + i.reason + '）');
       if (corrections.length) add('纠错', corrections.join('；'));
       if (!match) {
-        const choices = parsed.candidates.filter((c) => c.compatible).map((c) => c.name);
+        const choices = parsed.candidates
+          .filter((c) => c.compatible)
+          .map((c) => c.name);
         if (choices.length > 1) add('候选', [...new Set(choices)].join('、'));
         if (parsed.reasons.length) add('待核', parsed.reasons.join('；'));
       }
     }
     // An unreadable ring can recur on every frame; don't evict useful history.
-    const key = JSON.stringify([heading, ...fields.map((line) => line.textContent)]);
+    const key = JSON.stringify([
+      heading,
+      ...fields.map((line) => line.textContent),
+    ]);
     if (lastRead.get(entry.mode) === key) return;
     lastRead.set(entry.mode, key);
     log(heading, fields);
@@ -170,7 +196,9 @@ const LedgerApp = (() => {
       return;
     }
     try {
-      const response = await fetch('/api/model', { signal: AbortSignal.timeout(3000) });
+      const response = await fetch('/api/model', {
+        signal: AbortSignal.timeout(3000),
+      });
       if (!response.ok || (await response.json()).available !== false) return;
       manualOnly = true;
       setStatus({ state: 'idle', message: '手动模式 · 未启用 OCR' });
@@ -186,8 +214,7 @@ const LedgerApp = (() => {
     $('stop').disabled = status.state === 'idle';
     $('share').disabled = manualOnly || status.state === 'choosing';
   }
-  const referenceFor = (run, typeId) =>
-    Prices.get(state, run.mode, typeId, run.roleId);
+  const referenceFor = (run, typeId, item) => Prices.get(state, typeId, item);
   const recognition = Recognition.createTracker({ referenceFor });
   const capture = createWindowCapture({
     onEntry: receive,
@@ -232,6 +259,14 @@ const LedgerApp = (() => {
     }
     if (!result.changed) return;
     const draft = result.draft;
+    // A pet 'food_drug' task can use the precise dictionary price without
+    // changing the task classification or any of the OCR evidence.
+    if ((draft.editTypeId ?? draft.typeId) === 'food_drug')
+      draft.referenceCost = Prices.get(
+        state,
+        'food_drug',
+        draft.editItem ?? draft.item,
+      );
     changeRun(run.id, (value) => Ledger.upsertDraft(value, draft, Date.now()));
     logRead(entry, parsed, draft);
     if (currentRun()?.id === run.id) renderRun(true);
@@ -286,9 +321,7 @@ const LedgerApp = (() => {
       Ledger.finishRun(value, { discardDrafts: true, endedAt: Date.now() }),
     );
     stopCapture();
-    historyId = run.id;
-    view = 'history';
-    render();
+    navigate('history');
   }
 
   const pendingDrafts = (run) =>
@@ -333,7 +366,19 @@ const LedgerApp = (() => {
         Visuals.icon(['grid', 'coins', 'tag', 'gift'][index]),
         document.createTextNode(label),
       );
-      metric.append(title, node('strong', value), node('small', secondary));
+      metric.append(title, node('strong', value));
+      if (index === 0) {
+        const progress = node('progress');
+        progress.max = totals.maxRings;
+        progress.value = totals.recordCount;
+        progress.setAttribute('aria-label', '本轮进度');
+        metric.append(progress);
+      }
+      if (index === 1 && totals.actualCostUnknown)
+        metric.append(button(secondary, () => showMissing(run), 'missing'));
+      else if (index === 3)
+        metric.append(button('＋ 添加结果', () => editResult(run.id), 'quiet'));
+      else metric.append(node('small', secondary));
       host.append(metric);
     }
   }
@@ -373,8 +418,28 @@ const LedgerApp = (() => {
     return host;
   }
 
+  function showMissing(run) {
+    const { modal, body } = dialog('待补实付');
+    const missing = Object.values(run.records).filter(
+      (row) => row.actualCost == null,
+    );
+    body.append(
+      table(
+        ['环号', '物品 / 目标', '实付'],
+        missing.map((row) => [
+          row.n,
+          row.item || typeName(run, row.typeId),
+          button('补填', () => {
+            closeDialog(modal);
+            editRecord(run.id, row.n);
+          }),
+        ]),
+      ),
+    );
+  }
+
   function renderRecords(run) {
-    const records = Object.values(run.records).sort((a, b) => a.n - b.n);
+    const records = Object.values(run.records).sort((a, b) => b.n - a.n);
     $('records-table').replaceChildren(
       records.length
         ? table(
@@ -413,7 +478,13 @@ const LedgerApp = (() => {
                   typeName(run, record.typeId),
                   record.typeId,
                 ),
-                amount(record.actualCost),
+                record.actualCost == null
+                  ? button(
+                      '待填',
+                      () => editRecord(run.id, record.n),
+                      'missing',
+                    )
+                  : amount(record.actualCost),
                 amount(record.referenceCost),
                 source,
                 operations,
@@ -582,7 +653,7 @@ const LedgerApp = (() => {
     panel.dataset.ring = String(selected?.n);
     const header = node('div', null, 'panel-head');
     header.append(
-      node('h3', run.status === 'active' ? '自动预填' : '本轮已结束'),
+      node('h3', '自动预填'),
       node(
         'span',
         drafts.length ? drafts.length + ' 条待核' : '',
@@ -591,10 +662,6 @@ const LedgerApp = (() => {
     );
     header.lastChild.id = 'draft-count';
     panel.append(header);
-    if (run.status !== 'active') {
-      panel.append(empty('可编辑过程记录或补记结果'));
-      return;
-    }
     if (!selected) {
       panel.append(empty('等待识别任务'));
       return;
@@ -622,7 +689,9 @@ const LedgerApp = (() => {
       portrait = node('span');
     portrait.id = 'draft-media';
     picker.append(portrait, select);
-    body.append(picker);
+    const original = node('p', '', 'original');
+    original.id = 'draft-original';
+    body.append(picker, original);
     const form = node('form', null, 'form-grid');
     form.id = 'draft-form';
     const inputs = entryFields(form, run, selected, 'draft', false),
@@ -661,13 +730,20 @@ const LedgerApp = (() => {
         const draft = current.drafts[selected.n];
         const next = { ...draft, editTypeId: inputs.type.value };
         if (!Object.hasOwn(draft, 'editReferenceCost')) {
-          next.referenceCost = referenceFor(run, inputs.type.value);
+          next.referenceCost = referenceFor(
+            run,
+            inputs.type.value,
+            inputs.item.value,
+          );
           inputs.reference.value = next.referenceCost ?? '';
         }
         return Ledger.upsertDraft(current, next, Date.now());
       });
       syncDraftVisual(byId(run.id).drafts[selected.n]);
     });
+    inputs.item.onchange = () => {
+      if (inputs.type.value === 'food_drug') inputs.type.onchange();
+    };
     const actions = node('div', null, 'form-actions full'),
       save = node('button', '核对并记录', 'primary');
     save.type = 'submit';
@@ -752,7 +828,35 @@ const LedgerApp = (() => {
       Visuals.media(name, type, { size: 'large', lazy: false }),
     );
   }
+  // Highlight exact color reads only. Never replace raw text with a dictionary guess.
+  function renderOriginal(source) {
+    const host = $('draft-original');
+    const text = source?.text || '';
+    host.hidden = !text;
+    host.replaceChildren();
+    const ranges = [];
+    for (const part of source?.colors || []) {
+      if (!part.text || !['red', 'green'].includes(part.color)) continue;
+      const start = text.indexOf(part.text);
+      if (start < 0 || text.lastIndexOf(part.text) !== start) continue;
+      ranges.push({ start, end: start + part.text.length, color: part.color });
+    }
+    let offset = 0;
+    for (const { start, end, color } of ranges.sort(
+      (a, b) => a.start - b.start,
+    )) {
+      if (start < offset) continue;
+      host.append(
+        text.slice(offset, start),
+        node('strong', text.slice(start, end), 'log-' + color),
+      );
+      offset = end;
+    }
+    host.append(text.slice(offset));
+  }
+
   function updateDraftContext(run, draft, drafts) {
+    renderOriginal(draft.source);
     syncDraftVisual(draft);
     const panel = $('entry-panel'),
       select = $('draft-select'),
@@ -892,7 +996,9 @@ const LedgerApp = (() => {
             typeName(run, draft.editTypeId ?? draft.typeId)
           : '未填写';
       const status = record
-        ? '已记录'
+        ? record.actualCost == null
+          ? '待补实付'
+          : '已记录'
         : draft
           ? draft.recognition?.phase === 'locked'
             ? '已锁定'
@@ -975,73 +1081,164 @@ const LedgerApp = (() => {
   }
 
   function renderHistory() {
-    const runs = state.runs
-      .filter((run) => run.mode === mode && run.status === 'completed')
-      .sort((a, b) => b.startedAt - a.startedAt);
-    $('history-panel').replaceChildren(
-      runs.length
+    const host = $('history-panel');
+    const archived = historyId && byId(historyId);
+    $('back-list').hidden = !archived;
+    $('history-filters').hidden = !!archived;
+    $('archive-caption').textContent = archived
+      ? modeName(archived.mode) + ' · ' + date(archived.endedAt) + ' · 只读'
+      : '仅已结束的轮次';
+    if (archived) {
+      const totals = Ledger.summarize(archived);
+      const head = node('div', null, 'panel-head');
+      head.append(
+        node(
+          'h3',
+          roleName(archived) + ' · 已记录 ' + totals.recordCount + ' 环',
+        ),
+        node(
+          'span',
+          '已知实付 ' +
+            money(totals.actualCost) +
+            ' 两 · 参考合计 ' +
+            money(totals.referenceCost) +
+            ' 两',
+        ),
+      );
+      const results = archived.results.map((r) => [
+        Visuals.item(r.item),
+        r.details || '—',
+        r.stage ? r.stage + ' 环' : '—',
+        r.quantity,
+      ]);
+      const records = Object.values(archived.records).sort((a, b) => a.n - b.n);
+      host.replaceChildren(
+        head,
+        results.length
+          ? table(['结果物品', '规格', '阶段', '数量'], results)
+          : node('p', '无结果物品', 'panel-body muted'),
+        records.length
+          ? table(
+              ['环号', '物品 / 目标', '实付 · 两', '参考 · 两', '来源'],
+              records.map((r) => [
+                r.n,
+                itemCell(r.item, typeName(archived, r.typeId), r.typeId),
+                amount(r.actualCost),
+                amount(r.referenceCost),
+                r.source?.text
+                  ? sourceDetails(r.source)
+                  : r.source?.kind === 'manual'
+                    ? '手填'
+                    : '旧记录',
+              ]),
+            )
+          : empty('没有过程记录'),
+      );
+      return;
+    }
+    const filter = $('history-mode').value;
+    const rows = state.runs
+      .filter((r) => r.status === 'completed' && (!filter || r.mode === filter))
+      .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))
+      .map((run) => ({ run, totals: Ledger.summarize(run) }))
+      .filter(
+        ({ totals }) => !$('missing-only').checked || totals.actualCostUnknown,
+      )
+      .map(({ run, totals }) => [
+        date(run.endedAt ?? run.startedAt),
+        modeName(run.mode) + ' · ' + roleName(run),
+        totals.recordCount + ' / ' + totals.maxRings,
+        amount(totals.actualCost),
+        node(
+          'span',
+          totals.actualCostUnknown
+            ? totals.actualCostUnknown + ' 项未填'
+            : '已填齐',
+          totals.actualCostUnknown ? 'missing' : 'source-auto',
+        ),
+        amount(totals.referenceCost),
+        run.results.map((r) => r.item + ' × ' + r.quantity).join('、') || '—',
+        button(
+          '查看明细 ›',
+          () => {
+            historyId = run.id;
+            renderHistory();
+            window.scrollTo(0, 0);
+          },
+          'quiet',
+        ),
+      ]);
+    host.replaceChildren(
+      rows.length
         ? table(
-            ['轮次', '已记录', '已知实付 · 两', '参考合计 · 两', '操作'],
-            runs.map((run) => {
-              const totals = Ledger.summarize(run);
-              return [
-                itemCell(date(run.startedAt), roleName(run)),
-                totals.recordCount + ' 环',
-                itemCell(
-                  money(totals.actualCost),
-                  totals.actualCostUnknown + ' 项未填',
-                ),
-                itemCell(
-                  money(totals.referenceCost),
-                  totals.referenceCostUnknown + ' 项未填',
-                ),
-                button(
-                  historyId === run.id ? '查看中' : '查看',
-                  () => {
-                    historyId = run.id;
-                    render();
-                  },
-                  'quiet',
-                ),
-              ];
-            }),
+            [
+              '结束时间 ↓',
+              '玩法 / 角色',
+              '已记录',
+              '已知实付 · 两',
+              '实付状态',
+              '参考 · 两',
+              '结果物品',
+              '操作',
+            ],
+            rows,
           )
-        : empty('暂无历史轮次'),
+        : empty('暂无符合条件的历史轮次'),
     );
   }
+
   function renderRun(preserveDraft = false) {
-    if (view === 'history') renderHistory();
+    if (view !== 'current') return;
     const run = currentRun();
     renderSummary(run);
     $('run-panel').hidden = !run;
-    $('run-panel').classList.toggle('is-history', run?.status === 'completed');
+    $('start-empty').hidden = !!run;
     if (!run) return;
     renderRings(run);
     renderDraft(run, preserveDraft);
     renderRecords(run);
     renderResults(run);
   }
+
+  function navigate(target) {
+    if (target === 'prices' && view === target) return true;
+    if (
+      view === 'prices' &&
+      $('prices-form').dataset.dirty &&
+      !confirm('价格尚未保存，放弃修改？')
+    )
+      return false;
+    delete $('prices-form').dataset.dirty;
+    view = target;
+    historyId = null;
+    render();
+    window.scrollTo(0, 0);
+    return true;
+  }
   function render() {
+    for (const tab of document.querySelectorAll('[data-view]')) {
+      const selected = tab.dataset.view === view;
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-current', selected ? 'page' : 'false');
+      $(tab.dataset.view + '-page').hidden = !selected;
+    }
+    if (view === 'history') return renderHistory();
+    if (view === 'prices') return openPrices();
+    if (view === 'dictionary') return openDictionary();
     const run = currentRun();
-    $('page-title').textContent = modeName(mode);
-    $('overview-open').textContent =
-      mode === 'pet' ? '100 环总览' : '300 环总览';
+    $('overview-open').textContent = Ledger.maxRings(mode) + ' 环总览';
     $('overview-open').prepend(Visuals.icon('grid'));
-    $('overview-open').disabled = !run;
     $('run-caption').textContent = run
       ? date(run.startedAt) + (roleName(run) ? ' · ' + roleName(run) : '')
       : '';
     for (const tab of document.querySelectorAll('[data-mode]'))
       tab.classList.toggle('active', tab.dataset.mode === mode);
-    for (const tab of document.querySelectorAll('[data-view]'))
-      tab.classList.toggle('active', tab.dataset.view === view);
-    $('new-run').hidden = !!activeRun(mode) || view === 'history';
-    $('finish-run').hidden =
-      !run || run.status !== 'active' || view === 'history';
+    $('new-run').hidden = !!run;
+    $('finish-run').hidden = !run;
     const active = state.runs.filter(
       (item) => item.mode === mode && item.status === 'active',
     );
-    $('run-select').hidden = active.length < 2 || view === 'history';
+    $('run-select').hidden = active.length < 2;
     $('run-select').replaceChildren(
       ...active.map(
         (item) =>
@@ -1049,13 +1246,7 @@ const LedgerApp = (() => {
       ),
     );
     if (run) $('run-select').value = run.id;
-    $('history-panel').hidden = view !== 'history';
-    if (view === 'history') renderHistory();
     renderRun();
-    if (!run && view === 'current') {
-      $('history-panel').hidden = false;
-      $('history-panel').replaceChildren(empty('开始一轮后，共享游戏窗口'));
-    }
   }
 
   function closeDialog(modal) {
@@ -1105,7 +1296,11 @@ const LedgerApp = (() => {
     };
     inputs.type.onchange = () => {
       if (!referenceEdited)
-        inputs.reference.value = referenceFor(run, inputs.type.value) ?? '';
+        inputs.reference.value =
+          referenceFor(run, inputs.type.value, inputs.item.value) ?? '';
+    };
+    inputs.item.onchange = () => {
+      if (!old && inputs.type.value === 'food_drug') inputs.type.onchange();
     };
     if (draft) {
       const note = node(
@@ -1284,7 +1479,12 @@ const LedgerApp = (() => {
     const blob = new Blob(
       [
         JSON.stringify(
-          { exportedAt: new Date().toISOString(), state, oldStorage, ...(hostedManual ? { dictionary: Lexicon.changes() } : {}) },
+          {
+            exportedAt: new Date().toISOString(),
+            state,
+            oldStorage,
+            ...(hostedManual ? { dictionary: Lexicon.changes() } : {}),
+          },
           null,
           2,
         ),
@@ -1301,68 +1501,63 @@ const LedgerApp = (() => {
   }
 
   function openPrices() {
-    const priceMode = mode;
-    const roleId =
-      currentRun()?.roleId || selectedRoles[mode] || state.activeRoleId;
-    const role = state.roles.find((item) => item.id === roleId);
-    const { modal, body } = dialog(modeName(priceMode) + ' · 物品参考价格');
-    modal.id = 'prices-dialog';
-    const caption = node('p', (role?.name || '') + ' · 单位：两', 'muted');
-    const form = node('form');
-    form.id = 'prices-form';
+    const form = $('prices-form');
+    delete form.dataset.dirty;
     const inputs = new Map();
-    const rows = Ledger.types(priceMode).map((type) => {
+    const rows = Prices.types.map((type) => {
       const input = node('input');
       input.type = 'number';
       input.min = '0';
       input.step = '1';
       input.id = 'price-' + type.id;
-      input.dataset.typeId = type.id;
-      input.value = Prices.get(state, priceMode, type.id, roleId) ?? '';
+      input.value = Prices.get(state, type.id) ?? '';
       input.placeholder = '未设置';
       input.setAttribute('aria-label', type.name + '参考价（两）');
       inputs.set(type.id, input);
-      return [Visuals.typeLabel(type.id, type.name), input];
+      return [
+        Visuals.typeLabel(type.icon, type.name),
+        type.modes.map(modeName).join(' / '),
+        input,
+      ];
     });
-    const listing = node('div', null, 'table-wrap price-table');
-    listing.append(table(['物品 / 任务类型', '参考价 · 两'], rows));
-    const note = node(
-      'p',
-      '识别到类型后自动带入参考价；不填实付，不改已有记录及人工参考价。',
-      'muted price-note',
+    form.replaceChildren(
+      table(['物品 / 任务类型', '适用玩法', '参考价 · 两'], rows),
     );
-    const actions = node('div', null, 'form-actions price-actions');
-    const save = node('button', '保存价格', 'primary');
-    save.type = 'submit';
-    save.id = 'prices-save';
-    actions.append(
-      button(
-        '恢复默认',
-        () => {
-          for (const type of Ledger.types(priceMode))
-            inputs.get(type.id).value = type.cost ?? '';
-        },
-        'quiet',
-      ),
-      save,
-    );
-    form.append(listing, note, actions);
-    body.append(caption, form);
+    form.oninput = () => {
+      form.dataset.dirty = 'true';
+    };
     form.onsubmit = action((event) => {
       event.preventDefault();
       const values = Object.fromEntries(
         [...inputs].map(([id, input]) => [id, readMoney(input)]),
       );
-      persist(Prices.save(state, priceMode, roleId, values));
-      closeDialog(modal);
-      renderRun(true);
-      toast('参考价格已保存');
+      persist(Prices.save(state, values));
+      delete form.dataset.dirty;
+      toast('全局价格已保存，已入账记录不变');
     });
   }
 
+  function dictionaryPrice(row, isItem) {
+    const type = isItem ? row.type : '寻人';
+    const id =
+      Quest.taskId({ ...row, type, mode: 'chain' }) ||
+      Quest.taskId({ ...row, type, mode: 'pet' });
+    if (!id) return '—';
+    const key = Prices.key(id, row.name);
+    const link = button(
+      money(Prices.get(state, key)),
+      () => {
+        if (navigate('prices')) $('price-' + key)?.focus();
+      },
+      'quiet',
+    );
+    link.title = '调整全局类型价';
+    return link;
+  }
+
   function openDictionary() {
-    const { modal, body } = dialog('识别字典', true);
-    modal.id = 'dictionary-dialog';
+    const body = $('dictionary-dialog');
+    body.replaceChildren();
     const filters = node('div', null, 'form-grid');
     const kind = field(filters, '字典', 'dict-kind', 'item', {
       choices: [
@@ -1382,15 +1577,6 @@ const LedgerApp = (() => {
       pager = node('div', null, 'form-actions'),
       count = node('span', '', 'muted');
     let page = 0;
-    function dictionarySource(row) {
-      const label = row.userEdited ? '人工修改' : row.sourceKind === 'official' ? '网易官方' : '补充资料';
-      if (!/^https:\/\//.test(row.url || '')) return node('span', label);
-      const link = node('a', label);
-      link.href = row.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      return link;
-    }
     function refresh() {
       const isItem = kind.value === 'item';
       const rows = (isItem ? Dictionary.rows : Lexicon.npcRows()).filter(
@@ -1402,15 +1588,17 @@ const LedgerApp = (() => {
       );
       page = Math.max(0, Math.min(page, Math.ceil(rows.length / 40) - 1));
       const results = table(
-        ['图示', '名称', '类型', '等级', ...(isItem ? [] : ['来源']), '操作'],
-        rows.slice(page * 40, (page + 1) * 40).map((row) => [
-          Visuals.media(row.name, row.type, { entry: row }),
-          node('span', row.name, 'item-name'),
-          Visuals.typeLabel(row.type, row.type),
-          row.level ?? '—',
-          ...(isItem ? [] : [dictionarySource(row)]),
-          button('编辑', () => editWord(row), 'quiet'),
-        ]),
+        ['图示', '名称', '类型', '等级', '参考价 · 两', '操作'],
+        rows
+          .slice(page * 40, (page + 1) * 40)
+          .map((row) => [
+            Visuals.media(row.name, row.type, { entry: row }),
+            node('span', row.name, 'item-name'),
+            Visuals.typeLabel(row.type, row.type),
+            row.level ?? '—',
+            dictionaryPrice(row, isItem),
+            button('编辑', () => editWord(row), 'quiet'),
+          ]),
       );
       if (isItem) results.classList.add('dictionary-item-table');
       listing.replaceChildren(results);
@@ -1536,6 +1724,8 @@ const LedgerApp = (() => {
 
   function decorateChrome() {
     const labels = {
+      home: 'book',
+      'history-open': 'archive',
       share: 'screen',
       'prices-open': 'coins',
       'dictionary-open': 'book',
@@ -1543,7 +1733,6 @@ const LedgerApp = (() => {
     };
     for (const [id, symbol] of Object.entries(labels))
       $(id).prepend(Visuals.icon(symbol));
-    document.querySelector('.brand').prepend(Visuals.icon('book'));
     for (const tab of document.querySelectorAll('[data-mode]'))
       tab.prepend(Visuals.icon(tab.dataset.mode === 'pet' ? 'paw' : 'archive'));
   }
@@ -1581,11 +1770,13 @@ const LedgerApp = (() => {
         )
           throw Error('记录格式异常，未覆盖原存档');
       } else {
-        state = hostedManual ? Ledger.emptyState() : Ledger.migrateLegacy(localStorage).state;
+        state = hostedManual
+          ? Ledger.emptyState()
+          : Ledger.migrateLegacy(localStorage).state;
         persist(state);
       }
       const pricedState = Prices.splitDrafts(
-        Prices.initialize(state, hostedManual ? { getItem: () => null } : localStorage),
+        Prices.initialize(state),
         Dictionary.lookup,
       );
       if (pricedState !== state) persist(pricedState);
@@ -1601,8 +1792,10 @@ const LedgerApp = (() => {
       $('manual-add').onclick = action(() => editRecord(currentRun().id));
       $('result-add').onclick = action(() => editResult(currentRun().id));
       $('overview-open').onclick = action(() => openOverview(currentRun().id));
-      $('prices-open').onclick = action(openPrices);
-      $('dictionary-open').onclick = action(openDictionary);
+      $('back-current').onclick = () => navigate('current');
+      $('back-list').onclick = () => navigate('history');
+      $('history-mode').onchange = renderHistory;
+      $('missing-only').onchange = renderHistory;
       $('export-data').onclick = action(exportData);
       for (const tab of document.querySelectorAll('[data-mode]'))
         tab.onclick = () => {
@@ -1611,24 +1804,18 @@ const LedgerApp = (() => {
           render();
         };
       for (const tab of document.querySelectorAll('[data-view]'))
-        tab.onclick = () => {
-          view = tab.dataset.view;
-          historyId =
-            view === 'history'
-              ? state.runs
-                  .filter(
-                    (run) => run.mode === mode && run.status === 'completed',
-                  )
-                  .at(-1)?.id
-              : null;
-          render();
-        };
+        tab.onclick = action(() => navigate(tab.dataset.view));
       $('run-select').onchange = () => {
         stopCapture();
         selectedRuns[mode] = $('run-select').value;
         selectedRoles[mode] = activeRun(mode)?.roleId;
         render();
       };
+      window.addEventListener('beforeunload', (event) => {
+        if (!$('prices-form').dataset.dirty) return;
+        event.preventDefault();
+        event.returnValue = true;
+      });
       window.addEventListener('pagehide', () => {
         capture.stop();
         releaseWriter();
@@ -1643,9 +1830,9 @@ const LedgerApp = (() => {
           $('notice').hidden = false;
         }
       });
-      if (hostedManual) {
+      if (hostedManual && (manualOnly || !navigator.locks)) {
         const message = navigator.locks
-          ? (browserOcr ? '截图仅在浏览器内识别，不上传。首次使用需加载模型。' : '网页手动版 · 账本只保存在此浏览器')
+          ? '网页手动版 · 账本只保存在此浏览器'
           : '网页手动版（HTTP） · 不支持 OCR，请只用一个标签页编辑并定期导出';
         $('notice').before(node('p', message, 'notice'));
       }
