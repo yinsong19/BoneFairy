@@ -33,7 +33,7 @@ const LedgerApp = (() => {
     selectedRings = {},
     ringSegments = {},
     ignored = new Set(),
-    logs = [];
+    lastRead = new Map();
   let bindings = {},
     toastTimer,
     releaseWriter = () => {};
@@ -106,13 +106,56 @@ const LedgerApp = (() => {
     next.runs[index] = transform(next.runs[index]);
     persist(next);
   }
-  function log(text) {
-    logs.unshift(
-      new Date().toLocaleTimeString('zh-CN', { hour12: false }) + '　' + text,
-    );
-    if (logs.length > 100) logs.pop();
-    $('log-lines').replaceChildren(...logs.map((line) => node('div', line)));
-    $('log-count').textContent = logs.length ? String(logs.length) : '';
+  function log(text, details = []) {
+    const list = $('log-lines');
+    const row = node('div');
+    const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    row.append(node('span', time + '　' + text, 'log-heading'), ...details);
+    list.prepend(row);
+    if (list.childElementCount > 100) list.lastElementChild.remove();
+    $('log-count').textContent = String(list.childElementCount);
+  }
+
+  function logRead(entry, parsed, draft) {
+    const fields = [];
+    function add(label, value, color = '') {
+      const line = node('div', null, 'log-field ' + color);
+      line.append(node('strong', label), node('span', value));
+      fields.push(line);
+    }
+    add('原文', entry.text);
+    for (const [color, label] of [['red', '红字'], ['green', '绿字']]) {
+      const spans = (entry.colors || []).filter((part) => part.color === color);
+      const values = spans.map(({ text, confidence }) => {
+        const percent = Number.isFinite(confidence) ? (confidence * 100).toFixed(1) + '%' : '—';
+        return (text.trim() || '未读出') + ' ' + percent;
+      });
+      add(label, values.join('　·　') || '未检测到', 'log-' + color);
+    }
+    let heading = modeName(entry.mode) + ' · 环号待核';
+    if (!parsed) {
+      add('字典', '环号未确认，未填表');
+    } else {
+      heading = modeName(entry.mode) + ' · 第' + parsed.n + '环 · ' + recognitionLabel(draft);
+      const match = draft.recognition.match;
+      const status = match === 'exact' ? '精确匹配' : match === 'inferred' ? '推测匹配' : '待核';
+      const result = [status, parsed.name, parsed.npc && 'NPC：' + parsed.npc,
+        parsed.type !== '待核' && Quest.label(parsed)].filter(Boolean);
+      add('字典', result.join(' · '));
+      const corrections = parsed.inferences.filter((i) => i.field !== 'type')
+        .map((i) => i.input + ' → ' + i.value + '（' + i.reason + '）');
+      if (corrections.length) add('纠错', corrections.join('；'));
+      if (!match) {
+        const choices = parsed.candidates.filter((c) => c.compatible).map((c) => c.name);
+        if (choices.length > 1) add('候选', [...new Set(choices)].join('、'));
+        if (parsed.reasons.length) add('待核', parsed.reasons.join('；'));
+      }
+    }
+    // An unreadable ring can recur on every frame; don't evict useful history.
+    const key = JSON.stringify([heading, ...fields.map((line) => line.textContent)]);
+    if (lastRead.get(entry.mode) === key) return;
+    lastRead.set(entry.mode, key);
+    log(heading, fields);
   }
   const browserOcr = typeof BROWSER_OCR !== 'undefined' && BROWSER_OCR;
   let manualOnly = hostedManual && (!browserOcr || !isSecureContext);
@@ -153,6 +196,7 @@ const LedgerApp = (() => {
 
   function bindCapture() {
     bindings = {};
+    lastRead.clear();
     for (const forMode of ['pet', 'chain']) {
       const run = activeRun(forMode);
       if (run) bindings[forMode] = run.id;
@@ -183,30 +227,13 @@ const LedgerApp = (() => {
     const result = recognition.observe(run, entry);
     const parsed = result.parsed;
     if (result.invalid) {
-      log(modeName(entry.mode) + ' · 环号待核：' + entry.text);
+      logRead(entry);
       return;
     }
     if (!result.changed) return;
-    const prior = run.drafts[parsed.n],
-      draft = result.draft;
+    const draft = result.draft;
     changeRun(run.id, (value) => Ledger.upsertDraft(value, draft, Date.now()));
-    if (
-      !prior ||
-      !(prior.observations || []).some((row) => row.text === entry.text)
-    ) {
-      log(modeName(entry.mode) + ' #' + parsed.n + ' · 原文：' + entry.text);
-    }
-    if (prior?.recognition?.phase !== draft.recognition.phase) {
-      log(
-        modeName(entry.mode) +
-          ' #' +
-          parsed.n +
-          ' · ' +
-          recognitionLabel(draft) +
-          '：' +
-          draft.item,
-      );
-    }
+    logRead(entry, parsed, draft);
     if (currentRun()?.id === run.id) renderRun(true);
   }
 
