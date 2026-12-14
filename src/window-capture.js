@@ -166,10 +166,14 @@ function createWindowCapture({ onEntry, onStatus, boundRun }) {
   const previous = new Map();
   let epoch = 0,
     stream = null,
-    timer = null;
+    timer = null,
+    relaxedTitle = false,
+    misses = 0;
 
   function stop(message = '已停止') {
     epoch += 1;
+    relaxedTitle = false;
+    misses = 0;
     clearTimeout(timer);
     stream?.getTracks().forEach((track) => track.stop());
     stream = null;
@@ -345,41 +349,67 @@ function createWindowCapture({ onEntry, onStatus, boundRun }) {
     return { entry, readColors };
   }
 
-  async function scan(source, width, height, generation) {
+  function searching(reason) {
+    misses++;
+    onStatus({
+      state: 'live',
+      message: reason + ' · 持续重试 ' + misses + ' 次',
+    });
+  }
+
+  // Finding the panel is independent of a ring's OCR attempt budget.
+  // Never overlap scans or re-arm a stopped/replaced capture session.
+  async function scan(generation) {
     if (generation !== epoch) return;
     try {
-      if (!width || !height) throw Error('窗口暂无画面');
-      canvas.width = width;
-      canvas.height = height;
+      const track = stream?.getVideoTracks()[0];
+      if (!track || track.readyState === 'ended') return stop('共享已结束');
+      const { videoWidth: width, videoHeight: height } = video;
+      if (track.muted || video.readyState < 2 || !width || !height)
+        return searching('等待窗口画面');
+
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
       const context = canvas.getContext('2d', { willReadFrequently: true });
-      context.drawImage(source, 0, 0, width, height);
-      const masks = TrackerEngine.masks(
-        context.getImageData(0, 0, width, height),
-      );
+      let pixels;
+      try {
+        // A transparent frame must replace the old task panel, not overlay it.
+        context.clearRect(0, 0, width, height);
+        context.drawImage(video, 0, 0, width, height);
+        pixels = context.getImageData(0, 0, width, height);
+      } catch (error) {
+        if (
+          error.name === 'InvalidStateError' ||
+          error.name === 'IndexSizeError'
+        )
+          return searching('等待窗口画面');
+        throw error;
+      }
+      // Occasionally retry a less saturated title mask. Keep the same
+      // template score and the original body/character mask for OCR.
+      const retryTitle = relaxedTitle || misses % 4 === 3;
+      const masks = TrackerEngine.masks(pixels, retryTitle);
       const anchors = TrackerEngine.locate(masks);
-      for (const mode of ['pet', 'chain']) {
-        const anchor = anchors.find((item) => item.mode === mode);
+      const found = anchors.some((anchor) => boundRun(anchor.mode));
+      relaxedTitle = found && retryTitle;
+      if (!found) return searching('寻找任务栏');
+      misses = 0;
+      for (const anchor of anchors) {
+        const mode = anchor.mode;
         const run = boundRun(mode);
-        if (!anchor || !run) continue;
+        if (!run) continue;
         const result = await readTask(masks, anchor, anchors, generation, run);
         if (generation !== epoch) return;
         if (!result || boundRun(mode)?.id !== run.id) continue;
         await onEntry(result.entry, result.readColors);
         if (generation !== epoch) return;
       }
-      onStatus({
-        state: 'live',
-        message: anchors.length ? '识别中' : '识别中 · 未找到任务栏',
-      });
+      onStatus({ state: 'live', message: '识别中' });
     } catch (error) {
       if (generation === epoch) stop('已停止：' + error.message);
-      return;
+    } finally {
+      if (generation === epoch) timer = setTimeout(() => scan(generation), 850);
     }
-    if (generation === epoch)
-      timer = setTimeout(
-        () => scan(video, video.videoWidth, video.videoHeight, generation),
-        850,
-      );
   }
 
   async function start() {
@@ -414,9 +444,11 @@ function createWindowCapture({ onEntry, onStatus, boundRun }) {
         if (generation === epoch) stop('共享已结束');
       };
       video.srcObject = media;
-      await video.play();
-      if (generation === epoch)
-        await scan(video, video.videoWidth, video.videoHeight, generation);
+      // play() may stay pending until the first usable frame arrives.
+      video.play().catch((error) => {
+        if (generation === epoch) stop('无法播放共享画面：' + error.message);
+      });
+      await scan(generation);
     } catch (error) {
       if (generation === epoch) stop('未开始：' + error.message);
     }

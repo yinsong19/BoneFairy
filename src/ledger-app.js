@@ -262,6 +262,7 @@ const LedgerApp = (() => {
     next.runs.push(run);
     persist(next);
     selectedRuns[mode] = run.id;
+    if (Object.keys(bindings).length) bindings[mode] = run.id;
     view = 'current';
     render();
   }

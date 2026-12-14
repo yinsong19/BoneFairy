@@ -6,7 +6,7 @@ const TrackerEngine = (() => {
       n = (n & 0x33333333) + ((n >>> 2) & 0x33333333);
       return (((n + (n >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
     };
-  function masks({ data, width: w, height: h }) {
+  function masks({ data, width: w, height: h }, retryTitle = false) {
     const g = new Uint8Array(w * h),
       ink = new Uint8Array(w * h),
       seeds = [];
@@ -14,10 +14,13 @@ const TrackerEngine = (() => {
       const r = data[j],
         v = data[j + 1],
         b = data[j + 2];
-      if (v > 161 && v > r * 1.7 && v > b * 1.7) {
-        g[i] = ink[i] = 1;
+      const green = v > 161 && v > r * 1.7 && v > b * 1.7;
+      if (green || (retryTitle && v > 140 && v > Math.max(r, b) * 1.45)) {
+        g[i] = 1;
         seeds.push(i);
-      } else if (
+      }
+      if (
+        green ||
         (r > 155 && r > v * 1.75 && r > b * 1.65) ||
         (Math.min(r, v, b) > 183 && Math.max(r, v, b) - Math.min(r, v, b) < 58)
       )

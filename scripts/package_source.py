@@ -48,6 +48,7 @@ src/tracker-font.js
 src/visuals.js
 src/window-capture.js
 tests/build.test.cjs
+tests/capture.test.cjs
 tests/contrast.test.cjs
 tests/dictionary.test.cjs
 tests/inference.test.cjs
