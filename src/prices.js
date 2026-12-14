@@ -5,6 +5,7 @@ const Prices = (() => {
     typeof Ledger !== 'undefined' ? Ledger : require('./ledger.js');
   const owns = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const clone = (value) => JSON.parse(JSON.stringify(value));
+  const MAX_PRICE = 99_999_999;
   const valid = (value) =>
     value === null || (Number.isSafeInteger(value) && value >= 0);
 
@@ -12,10 +13,11 @@ const Prices = (() => {
   const catalog =
     typeof Dictionary !== 'undefined' ? Dictionary : require('./catalog.js');
   function key(typeId, item) {
-    if (typeId === 'food_drug' && item) {
-      const type = catalog.lookup(item)?.type;
+    if (typeId === 'food_drug') {
+      const type = item && catalog.lookup(item.trim())?.type;
       if (type === '烹饪') return 'food';
       if (type === '三级药') return 'drug';
+      return null;
     }
     return (typeId || '').replace(/_3$/, '');
   }
@@ -23,10 +25,10 @@ const Prices = (() => {
   for (const mode of ['pet', 'chain']) {
     for (const type of ledger.types(mode)) {
       const id = key(type.id);
+      if (!id) continue;
       let row = types.find((entry) => entry.id === id);
       if (!row) {
-        const name = id === 'food_drug' ? '烹饪/三药（未细分）' : type.name;
-        row = { id, name, icon: type.id, modes: [] };
+        row = { id, name: type.name, icon: type.id, modes: [] };
         types.push(row);
       }
       row.modes.push(mode);
@@ -44,13 +46,14 @@ const Prices = (() => {
     'armor80',
     'food',
     'drug',
-    'food_drug',
   ];
   const rank = (row) =>
     order.includes(row.id) ? order.indexOf(row.id) : order.length;
   types.sort((a, b) => rank(a) - rank(b));
   function get(state, typeId, item) {
-    const value = state.globalPrices?.[key(typeId, item)];
+    const id = key(typeId, item);
+    if (!id) return null;
+    const value = state.globalPrices?.[id];
     return valid(value) ? value : null;
   }
 
@@ -70,7 +73,12 @@ const Prices = (() => {
   }
   // Never import old per-role settings. Keep those fields intact for rollback.
   function initialize(state) {
-    if (owns(state, 'globalPrices')) return state;
+    if (owns(state, 'globalPrices')) {
+      if (!owns(state.globalPrices, 'food_drug')) return state;
+      const next = clone(state);
+      delete next.globalPrices.food_drug;
+      return reprice(next);
+    }
     const next = clone(state);
     next.globalPrices = {};
     return reprice(next);
@@ -110,13 +118,17 @@ const Prices = (() => {
   }
   function save(state, values) {
     for (const [id, value] of Object.entries(values)) {
-      if (!types.some((type) => type.id === id) || !valid(value))
-        throw Error('参考价格必须为非负整数两，未知请留空');
+      if (
+        !types.some((type) => type.id === id) ||
+        !valid(value) ||
+        value > MAX_PRICE
+      )
+        throw Error('价格最多 8 位，只能填写非负整数或留空');
     }
     const next = clone(state);
     next.globalPrices = { ...next.globalPrices, ...values };
     return reprice(next);
   }
-  return { get, initialize, save, splitDrafts, types, key };
+  return { get, initialize, save, splitDrafts, types, key, MAX_PRICE };
 })();
 if (typeof module !== 'undefined') module.exports = Prices;

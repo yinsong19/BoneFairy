@@ -28,7 +28,6 @@ test('one price per type across roles and modes; blank and zero survive reload',
     instrument: 321,
     food: 40,
     drug: 60,
-    food_drug: 99,
   });
   const s = P.initialize(JSON.parse(JSON.stringify(state)));
   for (const type of ['weapon60', 'weapon60_3'])
@@ -38,7 +37,7 @@ test('one price per type across roles and modes; blank and zero survive reload',
   assert.equal(P.get(s, 'instrument_3'), 321);
   assert.equal(P.get(s, 'food_drug', '金香玉'), 60);
   assert.equal(P.get(s, 'food_drug', '蛇胆酒'), 40);
-  assert.equal(P.get(s, 'food_drug'), 99);
+  assert.equal(P.get(s, 'food_drug'), null);
   assert.equal(P.get(s, 'drug_3'), 60);
   assert.equal(P.get(s, 'food_3'), 40);
 });
@@ -92,10 +91,35 @@ test('saving prices is immutable; existing records, human values, and history st
   assert.deepEqual(next.runs.slice(1, 3), s.runs.slice(1, 3));
   assert.equal(next.runs[3].drafts[2].referenceCost, 555);
 });
+test('drop only the mixed price, retaining snapshots and separate prices', () => {
+  const old = L.emptyState();
+  old.globalPrices = { food_drug: 88, food: 33, drug: 44 };
+  let run = L.createRun('pet');
+  run = L.upsertRecord(run, { n: 1, typeId: 'food_drug', referenceCost: 88 });
+  run = L.upsertDraft(run, {
+    n: 2,
+    typeId: 'food_drug',
+    item: '未知',
+    referenceCost: 88,
+  });
+  old.runs = [run];
+  const next = P.initialize(old);
+  assert.deepEqual(next.globalPrices, { food: 33, drug: 44 });
+  assert.equal(next.runs[0].drafts[2].referenceCost, null);
+  assert.deepEqual(next.runs[0].records, run.records);
+  assert.equal(
+    P.types.some((t) => t.id === 'food_drug'),
+    false,
+  );
+  assert.equal(P.save(next, { drug: 99999999 }).globalPrices.drug, 99999999);
+  assert.equal(P.initialize(next), next);
+});
 test('invalid price inputs do not persist', () => {
   const s = P.initialize(L.emptyState());
   for (const values of [
     { weapon60: -1 },
+    { food_drug: 1 },
+    { weapon60: 100000000 },
     { weapon60: 1.5 },
     { weapon60: NaN },
     { weapon60: Infinity },

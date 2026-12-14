@@ -520,12 +520,45 @@ const LedgerApp = (() => {
     form.append(wrapper);
     return input;
   }
+  // Programmatic fills (including OCR) do not fire input events.
+  function setMoney(input, value) {
+    input.value = value ?? '';
+    input.dataset.digits = input.value
+      ? String(Number(input.value)).length
+      : '';
+    input.dataset.accepted = input.value;
+  }
+  function configureMoney(input) {
+    input.type = 'text';
+    input.inputMode = 'numeric';
+    input.maxLength = String(Prices.MAX_PRICE).length;
+    input.pattern = '[0-9]{1,8}';
+    input.classList.add('money-input');
+    setMoney(input, input.value);
+    // Reject an oversized paste in full instead of silently saving its prefix.
+    input.addEventListener('paste', (event) => {
+      const pasted = event.clipboardData.getData('text');
+      const size =
+        input.value.length - (input.selectionEnd - input.selectionStart);
+      if (!/^\d+$/.test(pasted) || size + pasted.length > input.maxLength) {
+        event.preventDefault();
+        toast('价格最多 8 位，只能输入数字');
+      }
+    });
+    input.addEventListener('input', (event) => {
+      if (!/^\d{0,8}$/.test(input.value)) {
+        input.value = input.dataset.accepted;
+        event.stopImmediatePropagation();
+        return;
+      }
+      setMoney(input, input.value);
+    });
+  }
   function readMoney(input) {
-    if (input.value.trim() === '') return null;
-    const value = Number(input.value);
-    if (!Number.isSafeInteger(value) || value < 0)
-      throw Error('金额必须为非负整数两，未知请留空');
-    return value;
+    if (input.value === '') return null;
+    if (!/^\d{1,8}$/.test(input.value))
+      throw Error('价格最多 8 位，只能输入数字');
+    return Number(input.value);
   }
   function entryFields(form, run, data, prefix, withRing = true) {
     const inputs = {};
@@ -570,7 +603,6 @@ const LedgerApp = (() => {
       '本条实付 · 两',
       prefix + '-actual',
       data.editActualCost !== undefined ? data.editActualCost : data.actualCost,
-      { type: 'number' },
     );
     inputs.reference = field(
       form,
@@ -579,8 +611,9 @@ const LedgerApp = (() => {
       data.editReferenceCost !== undefined
         ? data.editReferenceCost
         : data.referenceCost,
-      { type: 'number' },
     );
+    configureMoney(inputs.actual);
+    configureMoney(inputs.reference);
     return inputs;
   }
   function sourceDetails(source, variants = source?.variants || []) {
@@ -674,10 +707,8 @@ const LedgerApp = (() => {
         const draft = current.drafts[selected.n];
         if (!draft) throw Error('草稿已变化');
         const value =
-          event.target.type === 'number'
-            ? event.target.value === ''
-              ? null
-              : Number(event.target.value)
+          event.target === inputs.actual || event.target === inputs.reference
+            ? readMoney(event.target)
             : event.target.value;
         return Ledger.upsertDraft(
           current,
@@ -697,7 +728,7 @@ const LedgerApp = (() => {
             inputs.type.value,
             inputs.item.value,
           );
-          inputs.reference.value = next.referenceCost ?? '';
+          setMoney(inputs.reference, next.referenceCost);
         }
         return Ledger.upsertDraft(current, next, Date.now());
       });
@@ -841,7 +872,10 @@ const LedgerApp = (() => {
       ['draft-reference', 'editReferenceCost', 'referenceCost'],
     ]) {
       const input = $(id);
-      if (!Object.hasOwn(draft, editKey)) input.value = draft[baseKey] ?? '';
+      if (Object.hasOwn(draft, editKey)) continue;
+      if (input.classList.contains('money-input'))
+        setMoney(input, draft[baseKey]);
+      else input.value = draft[baseKey] ?? '';
     }
     const occupied = !!run.records[draft.n],
       inference = inferenceText(draft.source);
@@ -1292,8 +1326,10 @@ const LedgerApp = (() => {
     };
     inputs.type.onchange = () => {
       if (!referenceEdited)
-        inputs.reference.value =
-          referenceFor(run, inputs.type.value, inputs.item.value) ?? '';
+        setMoney(
+          inputs.reference,
+          referenceFor(run, inputs.type.value, inputs.item.value),
+        );
     };
     inputs.item.onchange = () => {
       if (!old && inputs.type.value === 'food_drug') inputs.type.onchange();
@@ -1502,11 +1538,9 @@ const LedgerApp = (() => {
     const inputs = new Map();
     const rows = Prices.types.map((type) => {
       const input = node('input');
-      input.type = 'number';
-      input.min = '0';
-      input.step = '1';
       input.id = 'price-' + type.id;
       input.value = Prices.get(state, type.id) ?? '';
+      configureMoney(input);
       input.placeholder = '未设置';
       input.setAttribute('aria-label', type.name + '参考价（两）');
       inputs.set(type.id, input);
@@ -1540,6 +1574,7 @@ const LedgerApp = (() => {
       Quest.taskId({ ...row, type, mode: 'pet' });
     if (!id) return '—';
     const key = Prices.key(id, row.name);
+    if (!key) return '—';
     const link = button(
       money(Prices.get(state, key)),
       () => {
