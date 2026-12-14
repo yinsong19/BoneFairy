@@ -1057,6 +1057,46 @@ const LedgerApp = (() => {
         ?.focus({ preventScroll: true });
   }
 
+  function historyActions(run, totals) {
+    const actions = node('div', null, 'row-actions');
+    actions.append(
+      button(
+        '查看明细 ›',
+        () => {
+          historyId = run.id;
+          renderHistory();
+          window.scrollTo(0, 0);
+        },
+        'quiet',
+      ),
+      button(
+        '删除',
+        () => {
+          const label = [
+            modeName(run.mode),
+            roleName(run),
+            date(run.endedAt ?? run.startedAt),
+          ].join(' · ');
+          const message = [
+            '确认删除这条历史轮次？',
+            label,
+            '将删除 ' +
+              totals.recordCount +
+              ' 条过程记录和 ' +
+              totals.resultCount +
+              ' 条结果物品记录，无法撤销。',
+          ].join('\n');
+          if (!confirm(message)) return;
+          persist(Ledger.removeArchivedRun(state, run.id));
+          renderHistory();
+          toast('已删除历史轮次：' + label);
+        },
+        'quiet danger',
+      ),
+    );
+    return actions;
+  }
+
   function renderHistory() {
     const host = $('history-panel');
     const archived = historyId && byId(historyId);
@@ -1135,15 +1175,7 @@ const LedgerApp = (() => {
         ),
         amount(totals.referenceCost),
         run.results.map((r) => r.item + ' × ' + r.quantity).join('、') || '—',
-        button(
-          '查看明细 ›',
-          () => {
-            historyId = run.id;
-            renderHistory();
-            window.scrollTo(0, 0);
-          },
-          'quiet',
-        ),
+        historyActions(run, totals),
       ]);
     host.replaceChildren(
       rows.length
@@ -1814,7 +1846,10 @@ const LedgerApp = (() => {
       decorateChrome();
       render();
       setStatus({ state: 'idle', message: manualOnly ? '手动记账' : '未共享' });
-      if (manualOnly) $('share').title = BROWSER_OCR ? '共享窗口需要 HTTPS' : '请打开网页版共享窗口';
+      if (manualOnly)
+        $('share').title = BROWSER_OCR
+          ? '共享窗口需要 HTTPS'
+          : '请打开网页版共享窗口';
     } catch (error) {
       releaseWriter();
       $('notice').textContent = '无法打开记录：' + error.message;

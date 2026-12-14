@@ -288,6 +288,13 @@ const Ledger = (() => {
     next.updatedAt = endedAt;
     return next;
   }
+  function removeArchivedRun(state, id) {
+    const matches = state.runs.filter((run) => run.id === id);
+    if (!id || matches.length !== 1 || matches[0].status !== 'completed')
+      throw Error('无法唯一确定已结束的轮次，未删除');
+    return { ...state, runs: state.runs.filter((run) => run.id !== id) };
+  }
+
   function sumField(rows, field) {
     let total = 0,
       unknown = 0;
@@ -693,6 +700,7 @@ const Ledger = (() => {
     upsertDraft,
     removeDraft,
     finishRun,
+    removeArchivedRun,
     summarize,
     migrateLegacy,
   };

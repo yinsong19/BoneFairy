@@ -344,4 +344,34 @@ test('pet rewards missing from income estimates are preserved without duplicates
   assert.deepEqual(migrated.legacy.original, old);
   assert.equal(migrated.results[0].actualIncome, null);
 });
+test('only the selected completed run is removed, without mutating the saved state', () => {
+  const active = run();
+  const other = Ledger.finishRun(run('chain'));
+  const archive = Ledger.finishRun(
+    Ledger.upsertResult(
+      Ledger.upsertRecord(
+        { ...active, id: 'old' },
+        { n: 1, typeId: 'flower', actualCost: 0 },
+      ),
+      { item: '修炼果' },
+    ),
+  );
+  const state = {
+    ...Ledger.emptyState(),
+    runs: [active, archive, other],
+    globalPrices: { flower: 0 },
+  };
+  const before = JSON.stringify(state);
+  const next = Ledger.removeArchivedRun(state, archive.id);
+  assert.deepEqual(next, { ...state, runs: [active, other] });
+  assert.throws(() => Ledger.removeArchivedRun(next, archive.id));
+  assert.throws(() => Ledger.removeArchivedRun(state, active.id));
+  assert.throws(() =>
+    Ledger.removeArchivedRun(
+      { ...state, runs: [archive, archive] },
+      archive.id,
+    ),
+  );
+  assert.equal(JSON.stringify(state), before);
+});
 console.log(`${cases} ledger cases passed`);
