@@ -4,7 +4,7 @@
 
 1. 使用 Python 3.11+ 与 Node.js 22+。
 2. 只修改源码，不提交运行生成的 `index.html`、账本导出、截图、模型或本地配图。
-3. 执行 `python scripts/build.py`、`npm test`、`python -m unittest discover -s tests`。
+3. 执行 `python scripts/build.py`、`npm test`。
 4. 为分类、价格或锁定行为变更添加回归样例，并在 PR 说明测试环境与结果。
 5. 增加字典条目时提供原始链接，只录入必要事实字段；不要复制原站图片、文章或整页内容。
 

@@ -4,8 +4,7 @@
 
 # Local data and optional external assets
 /assets/
-/runtime/*.onnx
-/runtime/desktop-deps/
+*.onnx
 /verification/
 /tests/fixtures/private/
 *.log

@@ -6,6 +6,8 @@
 - `src/catalog.js`、`src/lexicon.js`、`src/classify.js`：字典、人工词条和精确/唯一候选匹配。
 - `src/window-capture.js`、`src/tracker-*.js`：游戏窗口共享、任务区域定位、行裁剪和短期 OCR 缓存。
 - `src/recognition.js`：识别结果归属到当前玩法/轮次/环号；未明确继续更新，明确目标首判锁定。读出环号后跳过已锁定或已入账环。
-- `start.py`、`runtime/ocr_model.py`：只监听 127.0.0.1 的 HTTP 服务与可选 CPU OCR。
+- `src/ocr/worker.js`：浏览器 Worker 通过 ONNX Runtime Web 推理，裁剪的行图与色块通过 postMessage 传递，不上传。
+- `src/ocr/cache-service-worker.js`：按版本缓存运行组件及物品缩略图。模型由 Worker 校验并单独缓存。
+- `scripts/build_pages.py`：打包静态站点。更换模型时同步更新字符表及两者的 SHA-256，保留 CTC 的首尾标记。
 
-构建产生一个自包含 HTML，不需前端打包器。页面通过同源 POST 请求发送任务行 PNG（不发送整窗），服务返回 OCR 文本后由浏览器判断类型、填入草稿；只有人在页面确认才正式入账。明细数据写到同源浏览器 localStorage，不写到服务端。无需 OCR 的手动模式不会加载模型。
+只有人工确认才正式入账。账本和字典修改保存在当前站点的 localStorage 中。

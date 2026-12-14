@@ -1,9 +1,8 @@
 'use strict';
 /** Window capture + task-bar OCR. No DOM selectors or ledger writes live here. */
 function createWindowCapture({ onEntry, onStatus }) {
-  const browserOcr = typeof BROWSER_OCR !== 'undefined' && BROWSER_OCR;
   const workerURL = typeof OCR_WORKER_URL !== 'undefined' ? OCR_WORKER_URL : './ocr-v1/worker.js';
-  const cacheReady = browserOcr ? prepareRuntimeCache() : null;
+  const cacheReady = prepareRuntimeCache();
   let worker = null;
   let pending = null;
 
@@ -139,19 +138,6 @@ function createWindowCapture({ onEntry, onStatus }) {
     }
   }
 
-  async function runLocalService(lines) {
-    const response = await fetch('/api/lines', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lines }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (response.status === 503)
-      throw Error('未启用 OCR，请安装模型与依赖后重启');
-    if (!response.ok)
-      throw Error('识别服务不可用（' + response.status + '）');
-    return response.json();
-  }
   const canvas = document.createElement('canvas');
   const video = document.createElement('video');
   video.muted = true;
@@ -203,24 +189,24 @@ function createWindowCapture({ onEntry, onStatus }) {
         .getContext('2d')
         .drawImage(canvas, x, y, width, height, 0, 0, width, height);
       images.push(line.toDataURL('image/png').split(',')[1]);
-      if (browserOcr && strips.length < 8)
+      if (strips.length < 8)
         strips.push(...ColorOCR.extract(line, anchor.s).slice(0, 8 - strips.length));
     });
     if (!images.length) return null;
     const inputs = images.concat(strips.map((strip) => strip.image));
     const missing = [...new Set(inputs.filter((image) => !cache.has(image)))];
     if (missing.length) {
-      if (browserOcr && !worker) {
+      if (!worker) {
         onStatus({ state: 'live', message: '正在准备 OCR 模型…' });
         await cacheReady;
         if (generation !== epoch) return null;
       }
-      const data = await (browserOcr ? readBrowserOcr(missing, generation) : runLocalService(missing));
+      const data = await readBrowserOcr(missing, generation);
       if (
         data.engine !== 'PP-OCRv6_medium_rec' ||
         data.lines?.length !== missing.length
       )
-        throw Error('识别服务返回异常');
+        throw Error('OCR 结果格式异常');
       if (generation !== epoch) return null;
       if (cache.size + missing.length > 128) {
         for (const key of cache.keys())
@@ -297,7 +283,7 @@ function createWindowCapture({ onEntry, onStatus }) {
     onStatus({ state: 'choosing', message: '选择游戏窗口' });
     try {
       if (!navigator.mediaDevices?.getDisplayMedia)
-        throw Error('请使用 Chrome 打开 HTTPS 或本机 localhost 页面');
+        throw Error('请使用桌面 Chrome 打开 HTTPS 页面');
       const media = await navigator.mediaDevices.getDisplayMedia({
         video: {
           displaySurface: 'window',

@@ -30,16 +30,12 @@ jobs:
         run: |
           python scripts/build.py
           npm test
-          python -m unittest discover -s tests
       - uses: actions/cache@v4
         with:
-          path: |
-            runtime/rec.onnx
-            dist/pages-cache
-          key: pages-ocr-${{ hashFiles('scripts/build_pages.py', 'scripts/download_model.py') }}
+          path: dist/pages-cache
+          key: pages-ocr-${{ hashFiles('scripts/build_pages.py', 'src/ocr/characters.json') }}
       - name: Build browser OCR site
         run: |
-          python -m pip install -r requirements.txt
           python scripts/build_pages.py
           echo "PAGE_SHA=$(sha256sum dist/pages/index.html | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
         id: build

@@ -8,9 +8,14 @@ from tempfile import NamedTemporaryFile
 from urllib.request import Request, urlopen
 
 from build import ROOT, build, item_mirrors
-from download_model import SHA256 as MODEL_SHA
-from download_model import TARGET, URL as MODEL_MIRROR, digest, main as download_model
+from hashlib import file_digest
 
+MODEL_MIRROR = ("https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/"
+                "onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx")
+MODEL_SHA = "eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b"
+# Exact CTC labels (including blank and space) from this model's metadata.
+# Update and verify both hashes together when changing the weights.
+CHARSET_SHA = "e6948b0b16c8d2c1255403b884fb9b3ecc3e5dea0ddafdfebe7276ef41520a08"
 ORT_VERSION = "1.23.2"
 ORT_SHA = "0b8707d7efab9a2bea63564d66cad79e897cfd0bd627e5ae000488ffc1c45c7d"
 ORT_URL = f"https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-{ORT_VERSION}.tgz"
@@ -19,6 +24,11 @@ NOTICE_FILES = {
     "LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
     "ThirdPartyNotices.txt": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc",
 }
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def verified_download(url, target, sha, limit):
@@ -48,8 +58,9 @@ def stage(output, cache, model):
     # Refuse to package a directory with leftovers, and do not delete user files.
     if output.exists():
         raise ValueError("Pages output already exists; use a new directory")
-    if model == TARGET:
-        download_model()
+    if model is None:
+        model = cache / "model.onnx"
+        verified_download(MODEL_MIRROR, model, MODEL_SHA, 100_000_000)
     if digest(model) != MODEL_SHA:
         raise ValueError("Unexpected OCR model SHA-256")
     archive = cache / f"onnxruntime-web-{ORT_VERSION}.tgz"
@@ -57,12 +68,9 @@ def stage(output, cache, model):
     for name, sha in NOTICE_FILES.items():
         verified_download(f"https://raw.githubusercontent.com/microsoft/onnxruntime/v{ORT_VERSION}/{name}",
                           cache / f"ORT-{name}", sha, 2_000_000)
-    # Metadata comes from the same pinned weights, so CTC output and charset agree.
-    import onnxruntime as ort
-
-    session = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
-    chars = [""] + session.get_modelmeta().custom_metadata_map["character"].split("\n") + [" "]
-    del session
+    charset = ROOT / "src" / "ocr" / "characters.json"
+    if digest(charset) != CHARSET_SHA:
+        raise ValueError("Unexpected OCR character set SHA-256")
     assets = output / "ocr-v1"
     assets.mkdir(parents=True)
     with tarfile.open(archive) as tar:
@@ -75,7 +83,7 @@ def stage(output, cache, model):
     for name in NOTICE_FILES:
         shutil.copyfile(cache / f"ORT-{name}", assets / f"ORT-{name}")
     shutil.copyfile(model, assets / "model.onnx")
-    (assets / "characters.json").write_text(json.dumps(chars, ensure_ascii=False), encoding="utf-8")
+    shutil.copyfile(charset, assets / "characters.json")
     runtime = {name: digest(assets / name) for name in (*ORT_FILES, "characters.json")}
     model_config = {"mirror": MODEL_MIRROR, "bytes": model.stat().st_size, "sha256": MODEL_SHA,
                     "runtime": runtime}
@@ -106,6 +114,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dist" / "pages")
     parser.add_argument("--cache", type=Path, default=ROOT / "dist" / "pages-cache")
-    parser.add_argument("--model", type=Path, default=TARGET)
+    parser.add_argument("--model", type=Path)
     args = parser.parse_args()
-    stage(args.output.resolve(), args.cache.resolve(), args.model.resolve())
+    stage(args.output.resolve(), args.cache.resolve(), args.model.resolve() if args.model else None)

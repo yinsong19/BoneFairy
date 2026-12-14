@@ -32,3 +32,15 @@ assert.ok(html.includes('mhxy_process_ledger_v11'));
 console.log(
   'PASS build syntax, required ledger views, removed features and legacy runtime',
 );
+
+const capture = fs.readFileSync('src/window-capture.js', 'utf8');
+assert.match(capture, /worker\.postMessage\(\{ lines \}\)/);
+assert.doesNotMatch(capture, /\bfetch\s*\(|XMLHttpRequest|sendBeacon/);
+assert.doesNotMatch(html, /\/api\/(?:lines|model)/);
+const charset = fs.readFileSync('src/ocr/characters.json');
+const labels = JSON.parse(charset);
+assert.equal(labels[0], '');
+assert.equal(labels.at(-1), ' ');
+const sha = require('node:crypto').createHash('sha256').update(charset).digest('hex');
+assert.ok(fs.readFileSync('scripts/build_pages.py', 'utf8').includes(sha));
+console.log('PASS browser-only capture and pinned character table');

@@ -183,30 +183,7 @@ const LedgerApp = (() => {
     lastRead.set(entry.mode, key);
     log(heading, fields);
   }
-  const browserOcr = typeof BROWSER_OCR !== 'undefined' && BROWSER_OCR;
-  let manualOnly = hostedManual && (!browserOcr || !isSecureContext);
-  async function showServerMode() {
-    if (hostedManual) {
-      if (browserOcr && isSecureContext) {
-        setStatus({ state: 'idle', message: '浏览器本地 OCR · 未共享' });
-      } else {
-        setStatus({ state: 'idle', message: '网页手动版' });
-        $('share').title = '共享窗口需要 HTTPS';
-      }
-      return;
-    }
-    try {
-      const response = await fetch('/api/model', {
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!response.ok || (await response.json()).available !== false) return;
-      manualOnly = true;
-      setStatus({ state: 'idle', message: '手动模式 · 未启用 OCR' });
-      $('share').title = '请配置本机模型后重启以使用识别';
-    } catch {
-      // Older local servers remain compatible; capture reports its own errors.
-    }
-  }
+  const manualOnly = !BROWSER_OCR || !isSecureContext;
   function setStatus(status) {
     $('capture-status').textContent = status.message;
     if ($('overview-status')) $('overview-status').textContent = status.message;
@@ -1830,15 +1807,14 @@ const LedgerApp = (() => {
           $('notice').hidden = false;
         }
       });
-      if (hostedManual && (manualOnly || !navigator.locks)) {
-        const message = navigator.locks
-          ? '网页手动版 · 账本只保存在此浏览器'
-          : '网页手动版（HTTP） · 不支持 OCR，请只用一个标签页编辑并定期导出';
+      if (hostedManual && !navigator.locks) {
+        const message = '请只用一个标签页编辑并定期导出';
         $('notice').before(node('p', message, 'notice'));
       }
       decorateChrome();
       render();
-      void showServerMode();
+      setStatus({ state: 'idle', message: manualOnly ? '手动记账' : '未共享' });
+      if (manualOnly) $('share').title = BROWSER_OCR ? '共享窗口需要 HTTPS' : '请打开网页版共享窗口';
     } catch (error) {
       releaseWriter();
       $('notice').textContent = '无法打开记录：' + error.message;

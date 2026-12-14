@@ -21,13 +21,8 @@ THIRD_PARTY_NOTICES.md
 docs/ARCHITECTURE.md
 docs/RELEASING.md
 package.json
-requirements.txt
-start.py
-start-windows.cmd
-runtime/ocr_model.py
 scripts/build.py
 scripts/build_pages.py
-scripts/download_model.py
 scripts/package_source.py
 src/catalog.js
 src/classify.js
@@ -42,6 +37,7 @@ src/ledger.js
 src/lexicon.js
 src/npcs.json
 src/ocr/cache-service-worker.js
+src/ocr/characters.json
 src/ocr/worker.js
 src/official-items.json
 src/page.html
@@ -61,7 +57,6 @@ tests/prices.test.cjs
 tests/recognition.test.cjs
 tests/runtime-cache.test.cjs
 tests/visuals.test.cjs
-tests/test_server.py
 """.split()
 
 
