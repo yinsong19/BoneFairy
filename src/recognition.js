@@ -10,6 +10,18 @@ const Recognition = (() => {
     typeof Ledger !== 'undefined' ? Ledger : require('./ledger.js');
   const clone = (value) => JSON.parse(JSON.stringify(value));
 
+  const MAX_ATTEMPTS = 10;
+  function attempts(run, n) {
+    return run.drafts[n]?.recognition?.attempts ?? run.ocrAttempts?.[n] ?? 0;
+  }
+  function finished(run, n) {
+    return (
+      !!run.records[n] ||
+      run.drafts[n]?.recognition?.phase === 'locked' ||
+      attempts(run, n) >= MAX_ATTEMPTS
+    );
+  }
+
   function qualification(parsed) {
     if (
       !parsed.n ||
@@ -25,7 +37,9 @@ const Recognition = (() => {
       parsed.candidates.filter(
         (item) => item.field === 'target' && item.compatible,
       ).length > 1 ||
-      parsed.candidates.filter((item) => item.field === 'npc' && item.compatible).length > 1
+      parsed.candidates.filter(
+        (item) => item.field === 'npc' && item.compatible,
+      ).length > 1
     )
       return null;
     if (parsed.npc && !lexicon.npc(parsed.npc)) return null;
@@ -69,16 +83,24 @@ const Recognition = (() => {
       if (!n) return { changed: false, invalid: true };
       const prior = run.drafts[n];
       // Only the ring number is needed to skip posted or already locked rings.
-      if (run.records[n] || prior?.recognition?.phase === 'locked')
-        return { changed: false };
-      const parsed = quest.parse(entry.text, entry.mode, entry.uncertain, {}, entry.colors);
+      if (finished(run, n)) return { changed: false };
+      const parsed = quest.parse(
+        entry.text,
+        entry.mode,
+        entry.uncertain,
+        {},
+        entry.colors,
+      );
       const match = qualification(parsed);
       const locked = !!match;
+      const count = attempts(run, n) + 1;
       const phase = locked
         ? 'locked'
-        : parsed.inferences.length || parsed.candidates.length
-          ? 'inferring'
-          : 'observing';
+        : count >= MAX_ATTEMPTS
+          ? 'exhausted'
+          : parsed.inferences.length || parsed.candidates.length
+            ? 'inferring'
+            : 'observing';
       const observations = evidence(prior, entry);
       const typeId = quest.taskId(parsed);
       const next = {
@@ -92,7 +114,12 @@ const Recognition = (() => {
         variants: observations
           .map((row) => row.text)
           .filter((text) => text !== entry.text),
-        recognition: { phase, match, lockedAt: locked ? now : null },
+        recognition: {
+          phase,
+          match,
+          attempts: count,
+          lockedAt: locked ? now : null,
+        },
         source: {
           kind: 'ocr',
           text: entry.text,
@@ -104,22 +131,11 @@ const Recognition = (() => {
           uncertain: !!entry.uncertain,
         },
       };
-      const comparable = (draft) =>
-        JSON.stringify([
-          draft.typeId,
-          draft.item,
-          draft.referenceCost,
-          draft.recognition,
-          { ...draft.source, at: null },
-          draft.observations?.length,
-        ]);
-      if (prior && comparable(prior) === comparable(next))
-        return { parsed, changed: false };
       // Spread prior first: editItem/editTypeId/editActualCost/editReferenceCost remain human-owned.
       return { parsed, draft: next, changed: true, locked };
     }
     return { observe };
   }
-  return { createTracker };
+  return { createTracker, MAX_ATTEMPTS, finished };
 })();
 if (typeof module !== 'undefined') module.exports = Recognition;

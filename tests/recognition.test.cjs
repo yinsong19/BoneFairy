@@ -188,21 +188,35 @@ test('persisted locked draft remains unchanged after restart', () => {
   );
   assert.equal(run.drafts[53].item, '炼丹道士');
 });
-const red = (text, cells = text.length) => ({ text, color: 'red', cells, confidence: 0.99 });
+const red = (text, cells = text.length) => ({
+  text,
+  color: 'red',
+  cells,
+  confidence: 0.99,
+});
 test('colour segmentation scales with the tracker and ignores white text', () => {
   const { segments } = require('../src/color-ocr.js');
   for (const scale of [1, 1.5, 2]) {
-    const width = 112 * scale, height = 14 * scale;
+    const width = 112 * scale,
+      height = 14 * scale;
     const data = new Uint8ClampedArray(width * height * 4);
     for (let y = 2; y < height - 2; y++)
       for (let x = 0; x < width; x++) {
         const cell = Math.floor(x / (14 * scale));
         if (x % (14 * scale) < scale) continue;
-        data.set(cell < 4 ? [230, 10, 10] : cell < 6 ? [255, 255, 255] : [0, 240, 10],
-          4 * (y * width + x));
+        data.set(
+          cell < 4 ? [230, 10, 10] : cell < 6 ? [255, 255, 255] : [0, 240, 10],
+          4 * (y * width + x),
+        );
       }
     const spans = segments({ width, height, data }, scale);
-    assert.deepEqual(spans.map((s) => [s.color, Math.round(s.cells)]), [['red', 4], ['green', 2]]);
+    assert.deepEqual(
+      spans.map((s) => [s.color, Math.round(s.cells)]),
+      [
+        ['red', 4],
+        ['green', 2],
+      ],
+    );
   }
 });
 test('a full-width red name resolves ambiguous NPC text while keeping the original', () => {
@@ -226,12 +240,54 @@ test('conflicting red NPCs cannot force a lock or change the round', () => {
 test('green ownership and recipient hints do not replace a delivery target', () => {
   const f = fixture('chain');
   const result = f.send('找到风月宝链交给大王。当前第58环。', {
-    colors: [red('风月宝链'), red('二大王'), { ...red('(已拥'), color: 'green' },
-      { ...red('有）'), color: 'green' }],
+    colors: [
+      red('风月宝链'),
+      red('二大王'),
+      { ...red('(已拥'), color: 'green' },
+      { ...red('有）'), color: 'green' },
+    ],
   });
   assert.equal(result.parsed.owned, true);
   assert.equal(result.parsed.npc, '二大王');
   assert.equal(f.draft(58).item, '风月宝链');
   assert.equal(f.draft(58).typeId, 'armor60_3');
+});
+test('ten unresolved attempts stop only that ring and survive a reload', () => {
+  const f = fixture();
+  for (let i = 1; i <= 10; i++) {
+    f.send(target('测试未知甲'));
+    assert.equal(f.draft(53).recognition.attempts, i);
+  }
+  const d = f.draft(53);
+  assert.equal(d.recognition.phase, 'exhausted');
+  assert.equal(d.recognition.match, null);
+  assert.equal(d.recognition.lockedAt, null);
+  assert.equal(d.observations.length, 1);
+  const saved = JSON.parse(JSON.stringify(f.run));
+  assert.equal(
+    R.createTracker().observe(saved, { mode: 'pet', text: target('钟馗') })
+      .changed,
+    false,
+  );
+  f.send(target('钟馗', 54));
+  assert.equal(f.draft(54).recognition.attempts, 1);
+  assert.equal(f.draft(54).recognition.phase, 'locked');
+  assert.deepEqual(f.run.records, {});
+});
+test('last allowed attempt can still lock and color fallback counts once', () => {
+  const f = fixture();
+  for (let i = 1; i < 10; i++) f.send(target('测试未知甲'));
+  const raw = f.tracker.observe(f.run, { mode: 'pet', text: target('大王') });
+  assert.equal(raw.draft.recognition.phase, 'exhausted');
+  f.send(target('大王'), { colors: [red('二大王')] });
+  assert.equal(f.draft(53).recognition.attempts, 10);
+  assert.equal(f.draft(53).recognition.phase, 'locked');
+  assert.equal(f.draft(53).item, '二大王');
+});
+test('removing a draft does not replenish a spent run budget', () => {
+  const f = fixture();
+  f.run.ocrAttempts = { 53: 10 };
+  assert.equal(f.send(target('钟馗')).changed, false);
+  assert.equal(f.draft(53), undefined);
 });
 console.log(passed + ' recognition state-machine cases passed');

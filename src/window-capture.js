@@ -1,14 +1,18 @@
 'use strict';
 /** Window capture + task-bar OCR. No DOM selectors or ledger writes live here. */
-function createWindowCapture({ onEntry, onStatus }) {
-  const workerURL = typeof OCR_WORKER_URL !== 'undefined' ? OCR_WORKER_URL : './ocr-v1/worker.js';
+function createWindowCapture({ onEntry, onStatus, boundRun }) {
+  const workerURL =
+    typeof OCR_WORKER_URL !== 'undefined'
+      ? OCR_WORKER_URL
+      : './ocr-v1/worker.js';
   const cacheReady = prepareRuntimeCache();
   let worker = null;
   let pending = null;
 
   async function prepareRuntimeCache() {
     try {
-      if (!navigator.serviceWorker || typeof OCR_WORKER_URL === 'undefined') return;
+      if (!navigator.serviceWorker || typeof OCR_WORKER_URL === 'undefined')
+        return;
       const manager = navigator.serviceWorker;
       const url = new URL('./ocr-cache.js', location.href);
       const registration = manager.register(url.href);
@@ -26,7 +30,9 @@ function createWindowCapture({ onEntry, onStatus }) {
           manager.removeEventListener('controllerchange', onChange);
           resolve();
         };
-        const onChange = () => { if (controlled()) finish(); };
+        const onChange = () => {
+          if (controlled()) finish();
+        };
         const timer = setTimeout(finish, 3000);
         manager.addEventListener('controllerchange', onChange);
         registration.catch(finish);
@@ -52,12 +58,20 @@ function createWindowCapture({ onEntry, onStatus }) {
 
   function armOcrTimeout(delay, message) {
     clearTimeout(pending.timer);
-    pending.timer = setTimeout(() => cancelWorker(ocrError(message, pending.stage)), delay);
+    pending.timer = setTimeout(
+      () => cancelWorker(ocrError(message, pending.stage)),
+      delay,
+    );
   }
 
   function ocrError(message, stage) {
     const error = Error(message);
-    error.retryRuntime = ['bootstrap', 'runtime-script', 'charset', 'session'].includes(stage);
+    error.retryRuntime = [
+      'bootstrap',
+      'runtime-script',
+      'charset',
+      'session',
+    ].includes(stage);
     return error;
   }
 
@@ -65,7 +79,7 @@ function createWindowCapture({ onEntry, onStatus }) {
     pending.stage = stage;
     if (stage === 'download') {
       armOcrTimeout(60000, '模型下载 60 秒未收到新数据，请检查网络后重新共享');
-      const percent = Math.floor(loaded / total * 100);
+      const percent = Math.floor((loaded / total) * 100);
       const mb = (size) => (size / 1048576).toFixed(1);
       onStatus({
         state: 'live',
@@ -81,7 +95,10 @@ function createWindowCapture({ onEntry, onStatus }) {
       armOcrTimeout(30000, 'OCR 字符表加载超时');
       onStatus({ state: 'live', message: '正在加载 OCR 字符表…' });
     } else if (stage === 'session') {
-      armOcrTimeout(60000, 'WASM／推理引擎初始化超时，请关闭其他占用内存的标签页后重试');
+      armOcrTimeout(
+        60000,
+        'WASM／推理引擎初始化超时，请关闭其他占用内存的标签页后重试',
+      );
       onStatus({ state: 'live', message: '正在加载 WASM 并启动推理引擎…' });
     } else if (stage === 'ready') {
       armOcrTimeout(60000, 'OCR 已加载，但识别超时，请重新共享');
@@ -133,7 +150,10 @@ function createWindowCapture({ onEntry, onStatus }) {
       return await runBrowserOcr(lines);
     } catch (error) {
       if (!error.retryRuntime || generation !== epoch) throw error;
-      onStatus({ state: 'live', message: `${error.message} · 正在绕过组件缓存重试…` });
+      onStatus({
+        state: 'live',
+        message: `${error.message} · 正在绕过组件缓存重试…`,
+      });
       return runBrowserOcr(lines, true);
     }
   }
@@ -143,6 +163,7 @@ function createWindowCapture({ onEntry, onStatus }) {
   video.muted = true;
   video.playsInline = true;
   const cache = new Map();
+  const previous = new Map();
   let epoch = 0,
     stream = null,
     timer = null;
@@ -154,46 +175,13 @@ function createWindowCapture({ onEntry, onStatus }) {
     stream = null;
     video.srcObject = null;
     cache.clear();
+    previous.clear();
     if (pending) cancelWorker(Error('共享已取消'));
     onStatus({ state: 'idle', message });
   }
 
-  async function readTask(masks, anchor, anchors, generation) {
-    const limit = Math.min(
-      masks.h,
-      ...anchors
-        .filter(
-          (other) =>
-            other !== anchor &&
-            Math.abs(other.x - anchor.x) < 20 * anchor.s &&
-            other.y > anchor.y,
-        )
-        .map((other) => other.y),
-    );
-    const grid = TrackerEngine.readGrid(masks, anchor, limit);
-    const x = Math.max(0, Math.round(anchor.x));
-    const width = Math.min(masks.w - x, Math.round(147 * anchor.s));
-    const images = [];
-    const strips = [];
-    grid.forEach((_, index) => {
-      const y = Math.round(anchor.y + 14 * (index + 1) * anchor.s);
-      const height = Math.min(
-        masks.h - y,
-        Math.round(anchor.y + 14 * (index + 2) * anchor.s) - y,
-      );
-      if (height < 4 || width < 4) return;
-      const line = document.createElement('canvas');
-      line.width = width;
-      line.height = height;
-      line
-        .getContext('2d')
-        .drawImage(canvas, x, y, width, height, 0, 0, width, height);
-      images.push(line.toDataURL('image/png').split(',')[1]);
-      if (strips.length < 8)
-        strips.push(...ColorOCR.extract(line, anchor.s).slice(0, 8 - strips.length));
-    });
-    if (!images.length) return null;
-    const inputs = images.concat(strips.map((strip) => strip.image));
+  async function recognize(inputs, generation) {
+    if (generation !== epoch) return null;
     const missing = [...new Set(inputs.filter((image) => !cache.has(image)))];
     if (missing.length) {
       if (!worker) {
@@ -214,7 +202,7 @@ function createWindowCapture({ onEntry, onStatus }) {
       }
       missing.forEach((image, index) => cache.set(image, data.lines[index]));
     }
-    const lines = images.map((image) => cache.get(image));
+    const lines = inputs.map((image) => cache.get(image));
     if (
       lines.some(
         (line) =>
@@ -222,6 +210,94 @@ function createWindowCapture({ onEntry, onStatus }) {
       )
     )
       throw Error('识别行格式异常');
+    return lines;
+  }
+
+  // Keep just the line(s) containing the ring number for subsequent probes.
+  // A split "第…环" may straddle a line break.
+  function ringRows(lines, mode, n) {
+    if (!n) return null;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (Quest.round(lines[i].text, mode) === n) return [i];
+      if (
+        i + 1 < lines.length &&
+        Quest.round(lines[i].text + lines[i + 1].text, mode) === n
+      )
+        return [i, i + 1];
+    }
+    return null;
+  }
+
+  async function readTask(masks, anchor, anchors, generation, run) {
+    const limit = Math.min(
+      masks.h,
+      ...anchors
+        .filter(
+          (other) =>
+            other !== anchor &&
+            Math.abs(other.x - anchor.x) < 20 * anchor.s &&
+            other.y > anchor.y,
+        )
+        .map((other) => other.y),
+    );
+    const grid = TrackerEngine.readGrid(masks, anchor, limit);
+    const x = Math.max(0, Math.round(anchor.x));
+    const width = Math.min(masks.w - x, Math.round(147 * anchor.s));
+    if (!grid.length || width < 4) return null;
+    const mode = anchor.mode;
+    const prior = previous.get(mode);
+    const rows = new Map();
+    function row(index) {
+      if (rows.has(index)) return rows.get(index);
+      const y = Math.round(anchor.y + 14 * (index + 1) * anchor.s);
+      const height = Math.min(
+        masks.h - y,
+        Math.round(anchor.y + 14 * (index + 2) * anchor.s) - y,
+      );
+      if (height < 4) return null;
+      const line = document.createElement('canvas');
+      line.width = width;
+      line.height = height;
+      line
+        .getContext('2d')
+        .drawImage(canvas, x, y, width, height, 0, 0, width, height);
+      const value = { line, image: line.toDataURL('image/png').split(',')[1] };
+      rows.set(index, value);
+      return value;
+    }
+    const sameRun = prior?.runId === run.id;
+    if (
+      sameRun &&
+      prior.indices &&
+      prior.size === grid.length &&
+      Recognition.finished(run, prior.n)
+    ) {
+      const probe = prior.indices.map(row);
+      if (probe.every(Boolean)) {
+        const check = await recognize(
+          probe.map((r) => r.image),
+          generation,
+        );
+        if (
+          !check ||
+          Quest.round(check.map((r) => r.text).join(''), mode) === prior.n
+        )
+          return null;
+      }
+    }
+    const originals = grid.map((_, i) => row(i)).filter(Boolean);
+    if (!originals.length) return null;
+    const images = originals.map((r) => r.image);
+    // Unchanged pixels do not consume another attempt or repeat color work.
+    if (
+      sameRun &&
+      prior.images.length === images.length &&
+      images.every((image, i) => image === prior.images[i]) &&
+      (!prior.n || run.drafts[prior.n] || Recognition.finished(run, prior.n))
+    )
+      return null;
+    const lines = await recognize(images, generation);
+    if (!lines) return null;
     let text = lines.map((line) => line.text.trim() || '□').join('');
     if (
       grid[0]?.parts[0]?.c === '◆' &&
@@ -229,16 +305,44 @@ function createWindowCapture({ onEntry, onStatus }) {
       !text.startsWith('◆')
     )
       text = '◆' + text;
-    return {
-      mode: anchor.mode,
+    const n = Quest.round(text, mode);
+    previous.set(mode, {
+      runId: run.id,
+      n,
+      images,
+      size: grid.length,
+      indices: ringRows(lines, mode, n),
+    });
+    if (n && Recognition.finished(run, n)) return null;
+    const entry = {
+      mode,
       text,
-      colors: strips.map(({ image, color, cells }) => {
-        const { text, confidence } = cache.get(image);
-        return { color, cells, text, confidence };
-      }),
       uncertain: lines.some((line) => !line.text || line.confidence < 0.85),
       at: new Date().toISOString(),
     };
+    // Lazy: exact/unique matches never segment colors or invoke a second batch.
+    async function readColors() {
+      const strips = [];
+      for (const { line } of originals) {
+        if (strips.length >= 4) break;
+        const useful = ColorOCR.extract(line, anchor.s).filter(
+          (s) => s.color === 'green' || s.cells >= 1.62,
+        );
+        strips.push(...useful.slice(0, 4 - strips.length));
+      }
+      if (!strips.length) return [];
+      const extra = await recognize(
+        strips.map((s) => s.image),
+        generation,
+      );
+      if (!extra || generation !== epoch) return null;
+      return strips.map(({ color, cells }, i) => ({
+        color,
+        cells,
+        ...extra[i],
+      }));
+    }
+    return { entry, readColors };
   }
 
   async function scan(source, width, height, generation) {
@@ -255,11 +359,12 @@ function createWindowCapture({ onEntry, onStatus }) {
       const anchors = TrackerEngine.locate(masks);
       for (const mode of ['pet', 'chain']) {
         const anchor = anchors.find((item) => item.mode === mode);
-        if (!anchor) continue;
-        const result = await readTask(masks, anchor, anchors, generation);
+        const run = boundRun(mode);
+        if (!anchor || !run) continue;
+        const result = await readTask(masks, anchor, anchors, generation, run);
         if (generation !== epoch) return;
-        if (!result?.text) continue;
-        await onEntry(result);
+        if (!result || boundRun(mode)?.id !== run.id) continue;
+        await onEntry(result.entry, result.readColors);
         if (generation !== epoch) return;
       }
       onStatus({

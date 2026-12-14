@@ -118,70 +118,33 @@ const LedgerApp = (() => {
   }
 
   function logRead(entry, parsed, draft) {
-    const fields = [];
-    function add(label, value, color = '') {
-      const line = node('div', null, 'log-field ' + color);
-      line.append(node('strong', label), node('span', value));
-      fields.push(line);
-    }
-    add('原文', entry.text);
-    for (const [color, label] of [
-      ['red', '红字'],
-      ['green', '绿字'],
-    ]) {
-      const spans = (entry.colors || []).filter((part) => part.color === color);
-      const values = spans.map(({ text, confidence }) => {
-        const percent = Number.isFinite(confidence)
-          ? (confidence * 100).toFixed(1) + '%'
-          : '—';
-        return (text.trim() || '未读出') + ' ' + percent;
-      });
-      add(label, values.join('　·　') || '未检测到', 'log-' + color);
-    }
-    let heading = modeName(entry.mode) + ' · 环号待核';
+    const raw = node('details');
+    raw.append(node('summary', '原文'), node('p', entry.text));
+    const modeLabel = modeName(entry.mode);
     if (!parsed) {
-      add('字典', '环号未确认，未填表');
-    } else {
-      heading =
-        modeName(entry.mode) +
-        ' · 第' +
-        parsed.n +
-        '环 · ' +
-        recognitionLabel(draft);
-      const match = draft.recognition.match;
-      const status =
-        match === 'exact'
-          ? '精确匹配'
-          : match === 'inferred'
-            ? '推测匹配'
-            : '待核';
-      const result = [
-        status,
-        parsed.name,
-        parsed.npc && 'NPC：' + parsed.npc,
-        parsed.type !== '待核' && Quest.label(parsed),
-      ].filter(Boolean);
-      add('字典', result.join(' · '));
-      const corrections = parsed.inferences
-        .filter((i) => i.field !== 'type')
-        .map((i) => i.input + ' → ' + i.value + '（' + i.reason + '）');
-      if (corrections.length) add('纠错', corrections.join('；'));
-      if (!match) {
-        const choices = parsed.candidates
-          .filter((c) => c.compatible)
-          .map((c) => c.name);
-        if (choices.length > 1) add('候选', [...new Set(choices)].join('、'));
-        if (parsed.reasons.length) add('待核', parsed.reasons.join('；'));
-      }
+      if (lastRead.get(entry.mode) === entry.text) return;
+      lastRead.set(entry.mode, entry.text);
+      log(modeLabel + ' · 环号待核', [raw]);
+      return;
     }
-    // An unreadable ring can recur on every frame; don't evict useful history.
-    const key = JSON.stringify([
-      heading,
-      ...fields.map((line) => line.textContent),
-    ]);
-    if (lastRead.get(entry.mode) === key) return;
-    lastRead.set(entry.mode, key);
-    log(heading, fields);
+    lastRead.delete(entry.mode);
+    const { attempts, match, phase } = draft.recognition;
+    const heading =
+      modeLabel +
+      ' · 第' +
+      parsed.n +
+      '环 · ' +
+      '第' +
+      attempts +
+      '/' +
+      Recognition.MAX_ATTEMPTS +
+      '次';
+    const status = match
+      ? (match === 'exact' ? '已锁定' : '推测锁定') + ' · ' + draft.item
+      : phase === 'exhausted'
+        ? '已达上限，待人工核对'
+        : '未确认，等待新画面';
+    log(heading, [node('div', status), raw]);
   }
   const manualOnly = !BROWSER_OCR || !isSecureContext;
   function setStatus(status) {
@@ -193,7 +156,12 @@ const LedgerApp = (() => {
   }
   const referenceFor = (run, typeId, item) => Prices.get(state, typeId, item);
   const recognition = Recognition.createTracker({ referenceFor });
+  function boundRun(forMode) {
+    const run = byId(bindings[forMode]);
+    return run?.status === 'active' ? run : null;
+  }
   const capture = createWindowCapture({
+    boundRun,
     onEntry: receive,
     onStatus: setStatus,
   });
@@ -219,7 +187,7 @@ const LedgerApp = (() => {
     log('已停止共享');
   }
 
-  function receive(entry) {
+  function receive(entry, readColors) {
     const run = byId(bindings[entry.mode]);
     if (!run || run.status !== 'active') {
       if (!ignored.has(entry.mode)) {
@@ -235,6 +203,14 @@ const LedgerApp = (() => {
       return;
     }
     if (!result.changed) return;
+    // The first pass is provisional. Commit exactly once, using the latest
+    // draft in case a manual edit or a stop occurred during the worker call.
+    if (!result.locked && readColors) {
+      return readColors().then((colors) => {
+        if (!colors || boundRun(entry.mode)?.id !== run.id) return;
+        receive({ ...entry, colors });
+      });
+    }
     const draft = result.draft;
     // A pet 'food_drug' task can use the precise dictionary price without
     // changing the task classification or any of the OCR evidence.
@@ -244,16 +220,25 @@ const LedgerApp = (() => {
         'food_drug',
         draft.editItem ?? draft.item,
       );
-    changeRun(run.id, (value) => Ledger.upsertDraft(value, draft, Date.now()));
+    changeRun(run.id, (value) => {
+      const next = Ledger.upsertDraft(value, draft, Date.now());
+      // Ignoring a draft must not reset the round's budget.
+      next.ocrAttempts ??= {};
+      next.ocrAttempts[draft.n] = draft.recognition.attempts;
+      return next;
+    });
     logRead(entry, parsed, draft);
     if (currentRun()?.id === run.id) renderRun(true);
   }
 
   function recognitionLabel(draft) {
     return (
-      { locked: '内容已锁定', inferring: '推测中', observing: '识别中' }[
-        draft.recognition?.phase
-      ] || '待核'
+      {
+        locked: '内容已锁定',
+        exhausted: '待人工核对',
+        inferring: '推测中',
+        observing: '识别中',
+      }[draft.recognition?.phase] || '待核'
     );
   }
   function sourceForRecord(draft, item, typeId) {
@@ -979,7 +964,9 @@ const LedgerApp = (() => {
         : draft
           ? draft.recognition?.phase === 'locked'
             ? '已锁定'
-            : '识别中'
+            : draft.recognition?.phase === 'exhausted'
+              ? '待核'
+              : '识别中'
           : '';
       const cell = button(
         '',
