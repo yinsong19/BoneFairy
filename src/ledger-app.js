@@ -303,14 +303,14 @@ const LedgerApp = (() => {
       ],
       [
         '已知实付 · 两',
-        money(totals.actualCost),
+        amount(totals.actualCost),
         totals.actualCostUnknown
           ? totals.actualCostUnknown + ' 项实付未填'
           : '实付已填齐',
       ],
       [
         '参考合计 · 两',
-        money(totals.referenceCost),
+        amount(totals.referenceCost),
         totals.referenceCostUnknown
           ? totals.referenceCostUnknown + ' 项参考未填'
           : '参考已填齐',
@@ -328,7 +328,9 @@ const LedgerApp = (() => {
         Visuals.icon(['grid', 'coins', 'tag', 'gift'][index]),
         document.createTextNode(label),
       );
-      metric.append(title, node('strong', value));
+      const figure = node('strong');
+      figure.append(value);
+      metric.append(title, figure);
       if (index === 0) {
         const progress = node('progress');
         progress.max = totals.maxRings;
@@ -368,8 +370,21 @@ const LedgerApp = (() => {
     }
     return element;
   }
+  function priceColor(element, value) {
+    // Totals can exceed the single-price limit. Keep all digits visible.
+    element.dataset.digits =
+      value == null || value === ''
+        ? ''
+        : String(Math.min(8, String(Number(value)).length));
+  }
   function amount(value) {
-    return node('span', money(value), value == null ? 'muted num' : 'num');
+    const label = node(
+      'span',
+      money(value),
+      value == null ? 'muted num' : 'num',
+    );
+    priceColor(label, value);
+    return label;
   }
   function itemCell(item, detail, type) {
     return Visuals.item(item, detail, type);
@@ -523,9 +538,7 @@ const LedgerApp = (() => {
   // Programmatic fills (including OCR) do not fire input events.
   function setMoney(input, value) {
     input.value = value ?? '';
-    input.dataset.digits = input.value
-      ? String(Number(input.value)).length
-      : '';
+    priceColor(input, input.value);
     input.dataset.accepted = input.value;
   }
   function configureMoney(input) {
@@ -1129,19 +1142,20 @@ const LedgerApp = (() => {
     if (archived) {
       const totals = Ledger.summarize(archived);
       const head = node('div', null, 'panel-head');
+      const costs = node('span');
+      costs.append(
+        '已知实付 ',
+        amount(totals.actualCost),
+        ' 两 · 参考合计 ',
+        amount(totals.referenceCost),
+        ' 两',
+      );
       head.append(
         node(
           'h3',
           roleName(archived) + ' · 已记录 ' + totals.recordCount + ' 环',
         ),
-        node(
-          'span',
-          '已知实付 ' +
-            money(totals.actualCost) +
-            ' 两 · 参考合计 ' +
-            money(totals.referenceCost) +
-            ' 两',
-        ),
+        costs,
       );
       const results = archived.results.map((r) => [
         Visuals.item(r.item),
@@ -1576,12 +1590,13 @@ const LedgerApp = (() => {
     const key = Prices.key(id, row.name);
     if (!key) return '—';
     const link = button(
-      money(Prices.get(state, key)),
+      '',
       () => {
         if (navigate('prices')) $('price-' + key)?.focus();
       },
       'quiet',
     );
+    link.append(amount(Prices.get(state, key)));
     link.title = '调整全局类型价';
     return link;
   }

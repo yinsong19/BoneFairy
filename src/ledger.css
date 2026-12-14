@@ -186,16 +186,16 @@ input.money-input {
   transition: none;
   font-weight: 600;
 }
-input.money-input[data-digits='5'] {
+:is(input.money-input, .num)[data-digits='5'] {
   color: #175ac6;
 }
-input.money-input[data-digits='6'] {
+:is(input.money-input, .num)[data-digits='6'] {
   color: #08713e;
 }
-input.money-input[data-digits='7'] {
+:is(input.money-input, .num)[data-digits='7'] {
   color: #c42a34;
 }
-input.money-input[data-digits='8'] {
+:is(input.money-input, .num)[data-digits='8'] {
   color: #8036b8;
 }
 input.money-input,
